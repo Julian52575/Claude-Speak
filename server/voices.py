@@ -16,6 +16,14 @@ LANGUAGES = {
     "z": ("ZH", "Mandarin Chinese"),
 }
 
+# Other names accepted for the reply language, besides the codes above.
+LANGUAGE_ALIASES = {
+    "en": "a", "english": "a", "us": "a", "gb": "b", "uk": "b", "en-uk": "b",
+    "spanish": "e", "french": "f", "hindi": "h", "italian": "i",
+    "jp": "j", "japanese": "j", "pt": "p", "br": "p", "portuguese": "p",
+    "cn": "z", "zh-cn": "z", "chinese": "z", "mandarin": "z",
+}
+
 # Kokoro-82M v1.0, as listed in its VOICES.md.
 CATALOG = [
     "af_heart", "af_alloy", "af_aoede", "af_bella", "af_jessica", "af_kore",
@@ -35,6 +43,38 @@ CATALOG = [
 ]
 
 GENDER_SIGNS = {"f": "♀️", "m": "♂️"}
+
+
+def language_letter(name):
+    """Kokoro's language letter for a language code, alias or letter; None if unknown."""
+    name = name.strip().lower().replace("_", "-")
+    if name in LANGUAGES:
+        return name
+    for letter, (code, _) in LANGUAGES.items():
+        if name == code.lower():
+            return letter
+    return LANGUAGE_ALIASES.get(name)
+
+
+def lang_for(voice, language="auto"):
+    """The language letter text is pronounced in: the reply language when set, else
+    English (British for a British voice); other voices keep their own accent."""
+    letter = language_letter(language or "auto")
+    if letter:
+        return letter
+    return "b" if voice[:1] == "b" else "a"
+
+
+def describe_languages(current):
+    lines = [f"Reply language: {current}", "", "Languages:"]
+    lines += [f"  {code.lower():<6} {name}" for code, name in LANGUAGES.values()]
+    lines += [
+        "  auto   English, or British English for a British voice",
+        "",
+        "Choose one with /speak language <code>, e.g. /speak language fr.",
+        "It sets how replies are pronounced; the voice keeps its own accent.",
+    ]
+    return "\n".join(lines)
 
 
 def unknown_parts(voice):

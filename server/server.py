@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 import players  # noqa: E402
 import text as speech_text  # noqa: E402
+import voices  # noqa: E402
 
 os.makedirs(common.DATA_DIR, exist_ok=True)
 # Held for the server's lifetime, taken before the slow model load: a second
@@ -143,14 +144,14 @@ def voice_for(session):
 
 def get_pipeline(lang):
     if lang not in pipelines:
-        pipelines[lang] = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M")
+        # One model serves every language: each would otherwise load its own copy.
+        model = next(iter(pipelines.values())).model if pipelines else True
+        pipelines[lang] = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M", model=model)
     return pipelines[lang]
 
 
 def lang_for(voice):
-    # Replies are English: voices of other languages read English phonemes with
-    # their own accent; "b" (British English) keeps its own.
-    return "b" if voice[0] == "b" else "a"
+    return voices.lang_for(voice, config["CLAUDE_SPEAK_LANGUAGE"])
 
 
 def is_busy():
@@ -181,11 +182,12 @@ def speak(text, voice, gen):
     pipeline = get_pipeline(lang_for(voice))
     speed = common.number(config, "CLAUDE_SPEAK_SPEED")
     pause = common.number(config, "CLAUDE_SPEAK_PAUSE")
+    gain = common.volume(config)
     chunks = pipeline(text, voice=voice, speed=speed, split_pattern=SENTENCE_SPLIT)
     for i, (_, _, audio) in enumerate(chunks):
         if gen != generation:
             return
-        audio = np.asarray(audio)
+        audio = np.asarray(audio) * gain
         path = os.path.join(wav_dir, f"{time.time_ns()}-{i}.wav")
         sf.write(path, audio, SAMPLE_RATE)
         # Only the first sentence waits for the pause; the rest of the message flows on.
@@ -199,6 +201,11 @@ def play_sound(kind, gen):
     path = os.path.expanduser(path)
     if not path or not os.path.isfile(path):
         return
+    gain = common.volume(config)
+    if gain < 1:
+        audio, rate = sf.read(path)
+        path = os.path.join(wav_dir, f"{time.time_ns()}-{kind}.wav")
+        sf.write(path, audio * gain, rate)
     if play(path, gen, 0.0):
         log(f"queued {kind} sound")
 

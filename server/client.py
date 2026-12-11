@@ -8,6 +8,8 @@ Usage:
   client.py warmup             build the env and start the server in the background
   client.py status             print the server status and mute state as JSON
   client.py voice [NAME]       list the voices, or make NAME the main voice
+  client.py volume [N]         show the volume, or set it to N (1 to 100)
+  client.py language [CODE]    list the languages, or set the reply language
 
 Stdlib only: runs with the system python3. Each call returns once its request is
 delivered (or dropped), so the plugin can keep messages in order.
@@ -214,6 +216,9 @@ def status():
         state = {"speaking": None, "voices": {}}
     state["muted"] = common.is_muted()
     state["envReady"] = env_ready()
+    config = common.load_config()
+    state["volume"] = round(common.volume(config) * 100)
+    state["language"] = config["CLAUDE_SPEAK_LANGUAGE"]
     print(json.dumps(state))
 
 
@@ -238,6 +243,43 @@ def voice(args):
           f"in order: {', '.join(pool[1:]) or 'the same voice'}.")
 
 
+def save_setting(key, value):
+    """Save a setting in the user's .env; exit with a message if something overrides it."""
+    common.set_env_values(common.ENV_FILES[0], {key: value})
+    config = common.load_config()
+    if config[key] != value:
+        sys.exit(f"Saved {key}={value}, but {key}={config[key]} "
+                 "from the environment or the repository's .env overrides it.")
+
+
+def volume(args):
+    if not args:
+        config = common.load_config()
+        print(f"Volume: {round(common.volume(config) * 100)}. Set it with /speak volume <1-100>.")
+        return
+    value = "".join(args).strip()
+    if not value.isdigit() or not 1 <= int(value) <= 100:
+        sys.exit(f"Volume must be a whole number from 1 to 100, not {value!r}.")
+    save_setting("CLAUDE_SPEAK_VOLUME", str(int(value)))
+    print(f"Volume: {int(value)}. It applies from the next message.")
+
+
+def language(args):
+    if not args:
+        print(voices.describe_languages(common.load_config()["CLAUDE_SPEAK_LANGUAGE"]))
+        return
+    value = "".join(args).strip().lower()
+    letter = voices.language_letter(value)
+    if value != "auto" and letter is None:
+        sys.exit(f"Unknown language: {value}. Run /speak language to list them.")
+    if letter:
+        value = voices.LANGUAGES[letter][0].lower()
+    save_setting("CLAUDE_SPEAK_LANGUAGE", value)
+    name = voices.LANGUAGES[letter][1] if letter else "English (auto)"
+    print(f"Reply language: {value}, read as {name}. It applies from the next message;"
+          " the voice keeps its own accent.")
+
+
 def main():
     setup_data_dir()
     command, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("status", [])
@@ -259,6 +301,10 @@ def main():
         status()
     elif command == "voice":
         voice(args)
+    elif command == "volume":
+        volume(args)
+    elif command == "language":
+        language(args)
     else:
         sys.exit(f"unknown command: {command}")
 

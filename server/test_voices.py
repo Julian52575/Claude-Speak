@@ -32,6 +32,35 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(voices.unknown_parts(""), ["(empty)"])
 
 
+class LanguageTest(unittest.TestCase):
+    def test_codes_aliases_and_letters_are_accepted(self):
+        self.assertEqual(voices.language_letter("fr"), "f")
+        self.assertEqual(voices.language_letter("PT-BR"), "p")
+        self.assertEqual(voices.language_letter("en_gb"), "b")
+        self.assertEqual(voices.language_letter("japanese"), "j")
+        self.assertEqual(voices.language_letter("z"), "z")
+        self.assertIsNone(voices.language_letter("klingon"))
+        self.assertIsNone(voices.language_letter("auto"))
+
+    def test_the_reply_language_wins_over_the_voice(self):
+        self.assertEqual(voices.lang_for("zf_xiaoxiao", "fr"), "f")
+        self.assertEqual(voices.lang_for("bf_emma", "en-us"), "a")
+
+    def test_auto_reads_english_british_for_a_british_voice(self):
+        self.assertEqual(voices.lang_for("zf_xiaoxiao", "auto"), "a")
+        self.assertEqual(voices.lang_for("bm_george,bm_lewis", "auto"), "b")
+        self.assertEqual(voices.lang_for("af_bella", ""), "a")
+
+
+class VolumeTest(unittest.TestCase):
+    def test_volume_is_a_clamped_gain(self):
+        self.assertEqual(common.volume(dict(common.DEFAULTS)), 1.0)
+        self.assertEqual(common.volume(dict(common.DEFAULTS, CLAUDE_SPEAK_VOLUME="40")), 0.4)
+        self.assertEqual(common.volume(dict(common.DEFAULTS, CLAUDE_SPEAK_VOLUME="500")), 1.0)
+        self.assertEqual(common.volume(dict(common.DEFAULTS, CLAUDE_SPEAK_VOLUME="0")), 0.01)
+        self.assertEqual(common.volume(dict(common.DEFAULTS, CLAUDE_SPEAK_VOLUME="loud")), 1.0)
+
+
 class SetEnvValuesTest(unittest.TestCase):
     def test_updates_keeps_comments_and_turns_off_the_explicit_pool(self):
         with tempfile.TemporaryDirectory() as d:

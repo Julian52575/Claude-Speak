@@ -25,6 +25,11 @@ DEFAULTS = {
     # auto prefers paplay (WSL included, through WSLg); or windows, or paplay.
     "CLAUDE_SPEAK_PLAYER": "auto",
     "CLAUDE_SPEAK_SPEED": "1.0",
+    # Loudness of the speech and sounds, 1 to 100.
+    "CLAUDE_SPEAK_VOLUME": "100",
+    # The language replies are written in, which sets how text is pronounced:
+    # auto (English, British for a British voice) or a code such as fr or ja.
+    "CLAUDE_SPEAK_LANGUAGE": "auto",
     # Seconds of silence between two messages; sentences of one message flow on.
     "CLAUDE_SPEAK_PAUSE": "2.0",
     # WAV files; empty or missing means no sound.
@@ -96,6 +101,11 @@ def number(config, key):
         return float(config[key])
     except (KeyError, ValueError):
         return float(DEFAULTS[key])
+
+
+def volume(config):
+    """The volume as a gain from 0.01 to 1.0."""
+    return min(max(number(config, "CLAUDE_SPEAK_VOLUME"), 1.0), 100.0) / 100
 
 
 def is_muted():

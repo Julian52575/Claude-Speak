@@ -32,7 +32,7 @@ I'll check the test suite first.        <- shown, not spoken
 - **Status line and `/speak`.** The status line shows 🎤 while the plugin is
   active, then your conversation's voice as gender, language and name, with 🔊
   while it speaks: `🎤 ♀️ ZH 🔊 xiaoxiao`. `/speak mute`, `/speak unmute`,
-  `/speak stop`.
+  `/speak stop`, `/speak volume 60`, `/speak language fr`.
 - **Optional sounds** when a reply is done and when a tool call fails.
 
 ## Requirements
@@ -74,9 +74,13 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak` | Show whether speech is on, this conversation's voice, and what is playing |
 | `/speak mute` | Stop speaking and stay silent, in every conversation |
 | `/speak unmute` | Speak again |
-| `/speak stop` | Stop what is playing now |
+| `/speak stop`, `/speak volume 60`, `/speak language fr`.| Stop what is playing now |
 | `/speak voice` | List the voices, by language and gender |
 | `/speak voice <name>` | Make `<name>` the main voice, e.g. `/speak voice af_bella` |
+| `/speak volume` | Show the volume |
+| `/speak volume <1-100>` | Set the volume of speech and sounds, e.g. `/speak volume 60` |
+| `/speak language` | List the reply languages |
+| `/speak language <code>` | Pronounce replies as that language, e.g. `/speak language fr` |
 
 Claude also accepts `<speak>...</speak>` as the marker.
 
@@ -92,6 +96,8 @@ restart needed.
 | `CLAUDE_SPEAK_VOICES` | empty | Optional explicit pool, space-separated, used instead of the main voice's |
 | `CLAUDE_SPEAK_PLAYER` | `auto` | `paplay`, `windows` (WSL only), or `auto`: paplay when a sound server is reachable, else Windows audio on WSL |
 | `CLAUDE_SPEAK_SPEED` | `1.0` | Speaking speed |
+| `CLAUDE_SPEAK_VOLUME` | `100` | Volume of speech and sounds, 1 to 100 (set with `/speak volume`) |
+| `CLAUDE_SPEAK_LANGUAGE` | `auto` | Language the replies are written in (set with `/speak language`): `auto` (English, British for a British voice), `en-us`, `en-gb`, `es`, `fr`, `hi`, `it`, `ja`, `pt-br` or `zh` |
 | `CLAUDE_SPEAK_PAUSE` | `2.0` | Seconds between messages |
 | `CLAUDE_SPEAK_DONE_SOUND` | empty | WAV played when a reply is done; empty or missing file: none |
 | `CLAUDE_SPEAK_ERROR_SOUND` | empty | WAV played when a tool call fails |
@@ -99,8 +105,9 @@ restart needed.
 
 Voices are listed in Kokoro's
 [`VOICES.md`](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md).
-Replies are English, so voices of other languages read English with their own
-accent.
+The reply language and the voice are separate: with `/speak language fr` a
+Chinese voice such as `zf_xiaoxiao` reads French replies with French phonetics,
+in its own accent. With `auto`, replies are read as English.
 
 Pronunciations are in `~/.claude/claude-speak/pronunciations.tsv`: one
 `written<TAB>spoken` pair per line, matched as whole words.

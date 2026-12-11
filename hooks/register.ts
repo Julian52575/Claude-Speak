@@ -6,6 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 // reach the server in order.
 
 const SPEAK = /🎤([\s\S]*?)🎤|<speak>([\s\S]*?)<\/speak>/gi
+const USAGE = '[status|mute|unmute|stop|voice [name]|volume [1-100]|language [code]]'
 const PUMP_MS = 200
 const STATUS_MS = 1000
 // Covers a server that has to start first (it loads its model in ~10 s).
@@ -104,8 +105,8 @@ async function refreshStatus($: EngineInterface): Promise<void> {
 
 async function runCommand($: EngineInterface, args: string): Promise<string> {
   const [action = '', ...rest] = args.trim().toLowerCase().split(/\s+/)
-  if (action === 'voice') {
-    const ran = await $.process.run(['python3', client, 'voice', ...rest])
+  if (action === 'voice' || action === 'volume' || action === 'language') {
+    const ran = await $.process.run(['python3', client, action, ...rest])
     await refreshStatus($)
     return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
   }
@@ -120,7 +121,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     return 'Stopped speaking.'
   }
   if (action !== '' && action !== 'status') {
-    return 'Usage: /speak [status|mute|unmute|stop|voice [name]]'
+    return `Usage: /speak ${USAGE}`
   }
   const ran = await $.process.run(['python3', client, 'status'])
   try {
@@ -129,6 +130,8 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     return [
       `Claude-Speak: ${status.muted ? 'muted' : 'on'}`,
       `voice for this conversation: ${voice ?? 'assigned when it first speaks'}`,
+      `volume: ${status.volume}`,
+      `reply language: ${status.language}`,
       `speaking now: ${status.speaking === session ? 'yes' : status.speaking ? 'another conversation' : 'no'}`,
       status.envReady ? '' : 'The voice environment is still being built with Nix (first run).',
     ]
@@ -153,8 +156,8 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'speak',
-      description: 'Claude-Speak: status, mute, unmute, stop, or choose the main voice',
-      argumentHint: '[status|mute|unmute|stop|voice [name]]',
+      description: 'Claude-Speak: status, mute, unmute, stop, voice, volume or reply language',
+      argumentHint: USAGE,
       immediate: true,
     })
     // Build the env on first run and load the model now, not at the first reply.
