@@ -126,10 +126,15 @@ Claude Code ── plugin (hooks/register.ts) ── server/client.py ── Uni
   sentence by sentence and plays it in order (`server/players.py`: `paplay`,
   or a single long-lived PowerShell player on WSL).
 
+After a plugin update, the client stops a server still running the old
+version's code, and the next message starts the new one.
+
 Logs are in `~/.claude/claude-speak/`: `server.log`, `client.log`, `build.log`.
 They are trimmed to their last 500 lines when the server starts.
 
 ## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the commit, versioning and comment rules.
 
 ```
 nix develop                       # Python with Kokoro, TypeScript, ruff
