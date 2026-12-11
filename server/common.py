@@ -18,6 +18,8 @@ DEFAULTS = {
     # Space-separated pool; each conversation takes the first voice not in use.
     # A voice may be a blend such as "af_heart,af_bella".
     "CLAUDE_SPEAK_VOICES": "zf_xiaoxiao zf_xiaobei zf_xiaoni zf_xiaoyi",
+    # auto prefers paplay (WSL included, through WSLg); or windows, or paplay.
+    "CLAUDE_SPEAK_PLAYER": "auto",
     "CLAUDE_SPEAK_SPEED": "1.0",
     # Seconds of silence between two messages; sentences of one message flow on.
     "CLAUDE_SPEAK_PAUSE": "2.0",

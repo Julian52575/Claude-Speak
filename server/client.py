@@ -12,6 +12,7 @@ Stdlib only: runs with the system python3. Each call returns once its request is
 delivered (or dropped), so the plugin can keep messages in order.
 """
 import fcntl
+import hashlib
 import json
 import os
 import shutil
@@ -46,6 +47,27 @@ def python():
     return os.path.join(common.ENV_LINK, "bin", "python")
 
 
+def flake_stamp():
+    """Identifies the env the flake describes: it changes with flake.nix or flake.lock."""
+    digest = hashlib.sha256()
+    for name in ("flake.nix", "flake.lock"):
+        with open(os.path.join(common.ROOT, name), "rb") as f:
+            digest.update(f.read())
+    return digest.hexdigest()
+
+
+def env_stamp_file():
+    return common.ENV_LINK + ".stamp"
+
+
+def env_is_current():
+    try:
+        with open(env_stamp_file(), encoding="utf-8") as f:
+            return env_ready() and f.read().strip() == flake_stamp()
+    except OSError:
+        return False
+
+
 def env_ready():
     return os.path.exists(python())
 
@@ -57,16 +79,22 @@ def build_env():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        if env_ready():
+        if env_is_current():
             return
-        log("building the server env with nix (first run, can take a while)")
+        log("building the server env with nix (can take a while the first time)")
+        stamp = flake_stamp()
         with open(common.BUILD_LOG, "ab") as out:
             # path: so it also builds from a plugin copy that is not a git checkout.
             subprocess.run(
                 ["nix", "build", f"path:{common.ROOT}#server-env", "-o", common.ENV_LINK],
                 stdin=subprocess.DEVNULL, stdout=out, stderr=out,
             )
-        log("env ready" if env_ready() else f"env build failed, see {common.BUILD_LOG}")
+        if env_ready():
+            with open(env_stamp_file(), "w", encoding="utf-8") as f:
+                f.write(stamp)
+            log("env ready")
+        else:
+            log(f"env build failed, see {common.BUILD_LOG}")
 
 
 def start_server():
@@ -94,9 +122,11 @@ def send(request):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if try_send(request):
             return
-        if not env_ready():
-            # The first build takes minutes: start it, and drop this request.
+        if not env_is_current():
+            # Build in the background: an outdated env keeps serving meanwhile.
             detach(["warmup"])
+        if not env_ready():
+            # A missing env takes minutes to build: drop this request.
             log(f"dropped {request.get('type')}: server env not built yet")
             return
         start_server()

@@ -1,4 +1,5 @@
-"""Claude-Speak TTS server: Kokoro voices played through Windows audio (WSL).
+"""Claude-Speak TTS server: Kokoro voices, played through Windows audio under WSL
+or through paplay (PulseAudio, PipeWire) on Linux; see players.py.
 
 Keeps the model loaded so speech starts quickly. Clients send one JSON object per
 connection on a Unix socket:
@@ -15,7 +16,6 @@ import os
 import queue
 import signal
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -24,6 +24,7 @@ import warnings
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
+import players  # noqa: E402
 import text as speech_text  # noqa: E402
 
 os.makedirs(common.DATA_DIR, exist_ok=True)
@@ -48,14 +49,6 @@ WAV_MAX_AGE = 10 * 60
 LOG_KEEP_LINES = 500
 # Sentences are synthesized one at a time so the first is heard sooner.
 SENTENCE_SPLIT = r"(?<=[.!?])\s+"
-POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-# One long-lived PowerShell plays WAV paths fed on stdin, avoiding per-clip startup
-# lag, and reports each finished clip so the server knows when playback really ends.
-PLAYER_SCRIPT = (
-    "while(($l=[Console]::In.ReadLine()) -ne $null)"
-    "{ (New-Object Media.SoundPlayer $l).PlaySync();"
-    " [Console]::Out.WriteLine('done'); [Console]::Out.Flush() }"
-)
 
 pipelines = {}
 wav_dir = tempfile.mkdtemp(prefix="claude-speak-")
@@ -63,6 +56,8 @@ lock = threading.Lock()
 played = threading.Condition(lock)
 generation = 0
 player = None
+# The CLAUDE_SPEAK_PLAYER setting the player was made for.
+player_choice = None
 jobs = queue.Queue()
 pending = 0
 # Conversation whose speech is queued or playing.
@@ -80,10 +75,6 @@ def log(msg):
     print(time.strftime("%H:%M:%S"), msg, flush=True)
 
 
-def wslpath(path):
-    return subprocess.check_output(["wslpath", "-w", path], text=True).strip()
-
-
 def write_status():
     status = {
         "speaking": speaker if is_busy() else None,
@@ -96,31 +87,32 @@ def write_status():
 
 
 def restart_player():
-    global player, clips_playing
-    if player and player.poll() is None:
-        player.kill()
-    player = subprocess.Popen(
-        [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", PLAYER_SCRIPT],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, text=True,
-    )
+    """Called with `lock` held."""
+    global player, player_choice, clips_playing
+    if player and player.is_alive():
+        player.stop()
+    player_choice = config["CLAUDE_SPEAK_PLAYER"]
+    player = players.make_player(player_choice, common.ENV_LINK, clip_done, player_exited)
     clips_playing = 0
-    threading.Thread(target=watch_player, args=(player,), daemon=True).start()
+    log(f"player: {type(player).__name__}")
 
 
-def watch_player(proc):
+def clip_done(source):
     global clips_playing, last_clip_end
-    for _ in proc.stdout:
-        with played:
-            if proc is player:
-                clips_playing = max(0, clips_playing - 1)
-                last_clip_end = time.time()
-                played.notify_all()
-                if not is_busy():
-                    write_status()
+    with played:
+        if source is player:
+            clips_playing = max(0, clips_playing - 1)
+            last_clip_end = time.time()
+            played.notify_all()
+            if not is_busy():
+                write_status()
+
+
+def player_exited(source):
+    global clips_playing
     with played:
         # A dead player plays nothing more.
-        if proc is player:
+        if source is player:
             clips_playing = 0
             played.notify_all()
 
@@ -173,14 +165,12 @@ def wait_turn(gen, pause):
 
 def play(path, gen, pause):
     global clips_playing
-    win_path = wslpath(path)
     with played:
         if pause is not None:
             wait_turn(gen, pause)
         if gen != generation:
             return False
-        player.stdin.write(win_path + "\n")
-        player.stdin.flush()
+        player.play(path)
         clips_playing += 1
     return True
 
@@ -257,8 +247,8 @@ def handle(request):
     kind = request.get("type")
     if kind == "stop":
         generation += 1
-        if player and player.poll() is None:
-            player.kill()
+        if player and player.is_alive():
+            player.stop()
         played.notify_all()
         log("stopped")
         return
@@ -277,10 +267,16 @@ def handle(request):
             return
         job["voice"] = voice_for(session)
         log(f"accepted {str(session)[:8]}: {job['text'][:50]!r}")
+    # A changed player setting applies once nothing is playing.
+    if not player or not player.is_alive() or (
+            player_choice != config["CLAUDE_SPEAK_PLAYER"] and not is_busy()):
+        try:
+            restart_player()
+        except RuntimeError as e:
+            log(f"dropped {kind}: {e}")
+            return
     speaker = session
     pending += 1
-    if not player or player.poll() is not None:
-        restart_player()
     remove_old_wavs()
     jobs.put((job, generation))
     write_status()
@@ -322,7 +318,7 @@ def main():
         if os.path.exists(common.STATUS_FILE):
             os.unlink(common.STATUS_FILE)
         if player:
-            player.kill()
+            player.stop()
 
 
 if __name__ == "__main__":

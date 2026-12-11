@@ -36,8 +36,11 @@ I'll check the test suite first.        <- shown, not spoken
 
 ## Requirements
 
-- **WSL 2 on Windows.** Audio is played through Windows (PowerShell's
-  `SoundPlayer`), reached from WSL. Native Linux and macOS are not supported yet.
+- **Linux, or WSL 2 on Windows.** Audio is played with `paplay` through
+  PulseAudio or PipeWire (`pipewire-pulse`); `paplay` itself comes with the
+  plugin's Nix environment. Under WSL it plays through WSLg's sound server, or,
+  on WSL without WSLg, through Windows directly (PowerShell's `SoundPlayer`).
+  macOS is not supported yet.
 - **[Nix](https://nixos.org/download) with flakes enabled**, used to build the
   pinned Python environment for Kokoro (PyTorch included, about 2 GB on first
   build, mostly from the binary cache).
@@ -83,6 +86,7 @@ restart needed.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `CLAUDE_SPEAK_VOICES` | `zf_xiaoxiao zf_xiaobei zf_xiaoni zf_xiaoyi` | Voice pool, space-separated; blends with commas (`af_heart,af_bella`) |
+| `CLAUDE_SPEAK_PLAYER` | `auto` | `paplay`, `windows` (WSL only), or `auto`: paplay when a sound server is reachable, else Windows audio on WSL |
 | `CLAUDE_SPEAK_SPEED` | `1.0` | Speaking speed |
 | `CLAUDE_SPEAK_PAUSE` | `2.0` | Seconds between messages |
 | `CLAUDE_SPEAK_DONE_SOUND` | empty | WAV played when a reply is done; empty or missing file: none |
@@ -104,7 +108,7 @@ Set `CLAUDE_SPEAK_HOME` to keep the data folder elsewhere.
 ```
 Claude Code ── plugin (hooks/register.ts) ── server/client.py ── Unix socket ── server/server.py
                reads each reply step,         starts the server     Kokoro synthesis,
-               queues the 🎤 parts            when needed           Windows playback
+               queues the 🎤 parts            when needed           paplay or Windows playback
 ```
 
 - `hooks/register.ts` is a Claude Code plugin module. It hooks `prompt.compose`
@@ -115,7 +119,8 @@ Claude Code ── plugin (hooks/register.ts) ── server/client.py ── Uni
 - `server/client.py` (system `python3`, standard library only) builds the Nix
   environment on first use, starts the server, and delivers one request.
 - `server/server.py` keeps Kokoro loaded, assigns voices, generates speech
-  sentence by sentence and feeds a single long-lived PowerShell player.
+  sentence by sentence and plays it in order (`server/players.py`: `paplay`,
+  or a single long-lived PowerShell player on WSL).
 
 Logs are in `~/.claude/claude-speak/`: `server.log`, `client.log`, `build.log`.
 They are trimmed to their last 500 lines when the server starts.
