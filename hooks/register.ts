@@ -66,21 +66,23 @@ async function isMuted($: EngineInterface): Promise<boolean> {
 }
 
 // Kokoro voice names start with a language letter and a gender letter: zf_xiaoxiao.
-const FLAGS: Record<string, string> = {
-  a: '🇺🇸', b: '🇬🇧', e: '🇪🇸', f: '🇫🇷', h: '🇮🇳', i: '🇮🇹', j: '🇯🇵', p: '🇧🇷', z: '🇨🇳',
+// Language codes, not flags: Windows' emoji font has no flags.
+const LANGUAGES: Record<string, string> = {
+  a: 'EN-US', b: 'EN-GB', e: 'ES', f: 'FR', h: 'HI', i: 'IT', j: 'JA', p: 'PT-BR', z: 'ZH',
 }
 const GENDERS: Record<string, string> = { f: '♀️', m: '♂️' }
 
-/** The status line entry: 🎤, then the voice's gender, flag and name, 🔊 while speaking. */
+/** The status line entry: 🎤, then the voice's gender, language and name, 🔊 while speaking. */
 export function statusEntry(voice: string | undefined, isSpeaking: boolean, isMuted: boolean): string {
   if (isMuted) return '🎤 🔇 muted'
   const parts = (voice ?? '').split(',').filter(part => part !== '')
   const first = parts[0]
   if (first === undefined) return '🎤'
   // A blend shows its first voice's gender and language.
-  const badge = `${GENDERS[first[1] ?? ''] ?? ''}${FLAGS[first[0] ?? ''] ?? ''}`
+  const gender = GENDERS[first[1] ?? ''] ?? ''
+  const language = LANGUAGES[first[0] ?? ''] ?? ''
   const names = parts.map(part => part.replace(/^[a-z]{2}_/, '')).join('+')
-  return ['🎤', badge, isSpeaking ? '🔊' : '', names].filter(piece => piece !== '').join(' ')
+  return ['🎤', gender, language, isSpeaking ? '🔊' : '', names].filter(piece => piece !== '').join(' ')
 }
 
 async function refreshStatus($: EngineInterface): Promise<void> {

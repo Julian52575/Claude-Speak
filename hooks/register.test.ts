@@ -16,10 +16,10 @@ test('a reply with no markers stays silent', async () => {
   expect(spokenParts('Nothing to say out loud here.')).toEqual([])
 })
 
-test('the status entry shows gender, flag and name, and 🔊 while speaking', async () => {
+test('the status entry shows gender, language and name, and 🔊 while speaking', async () => {
   expect(statusEntry(undefined, false, false)).toBe('🎤')
-  expect(statusEntry('zf_xiaoxiao', false, false)).toBe('🎤 ♀️🇨🇳 xiaoxiao')
-  expect(statusEntry('zf_xiaoxiao', true, false)).toBe('🎤 ♀️🇨🇳 🔊 xiaoxiao')
-  expect(statusEntry('bm_george,bm_lewis', true, false)).toBe('🎤 ♂️🇬🇧 🔊 george+lewis')
+  expect(statusEntry('zf_xiaoxiao', false, false)).toBe('🎤 ♀️ ZH xiaoxiao')
+  expect(statusEntry('zf_xiaoxiao', true, false)).toBe('🎤 ♀️ ZH 🔊 xiaoxiao')
+  expect(statusEntry('bm_george,bm_lewis', true, false)).toBe('🎤 ♂️ EN-GB 🔊 george+lewis')
   expect(statusEntry('zf_xiaoxiao', true, true)).toBe('🎤 🔇 muted')
 })

@@ -29,8 +29,8 @@ I'll check the test suite first.        <- shown, not spoken
   symbols become words (`e.g.` → "for example", `~30 s` → "about 30 seconds"),
   and a pronunciation list fixes words like `CLAUDE.md` or `WSL`.
 - **Status line and `/speak`.** The status line shows 🎤 while the plugin is
-  active, then your conversation's voice as gender, flag and name, with 🔊
-  while it speaks: `🎤 ♀️🇨🇳 🔊 xiaoxiao`. `/speak mute`, `/speak unmute`,
+  active, then your conversation's voice as gender, language and name, with 🔊
+  while it speaks: `🎤 ♀️ ZH 🔊 xiaoxiao`. `/speak mute`, `/speak unmute`,
   `/speak stop`.
 - **Optional sounds** when a reply is done and when a tool call fails.
 
