@@ -19,6 +19,8 @@ let session = ''
 let client = ''
 let dataDir = ''
 let shownStatus: string | undefined
+// The rules that tell Claude what to mark for speaking, from ../prompts/voice.md.
+let voiceRules = ''
 
 /** The marked parts of a reply, in order, leaving out markers shown inside code. */
 export function spokenParts(text: string): string[] {
@@ -121,6 +123,7 @@ export const register: Register = on => {
     const home = (await $.env.get('HOME')) ?? ''
     dataDir = (await $.env.get('CLAUDE_SPEAK_HOME')) || `${home}/.claude/claude-speak`
     client = `${$.plugin.root}/server/client.py`
+    voiceRules = (await readText($, `${$.plugin.root}/prompts/voice.md`)).trim()
     const { transcriptPath } = await $.session.info()
     session =
       transcriptPath.split('/').pop()?.replace(/\.jsonl$/, '') ||
@@ -137,6 +140,15 @@ export const register: Register = on => {
     $.clock.every(PUMP_MS, () => void pump($))
     $.clock.every(STATUS_MS, () => void refreshStatus($))
     return result
+  })
+
+  on('prompt.compose', async ($, e, next) => {
+    const composed = await next(e)
+    if (voiceRules === '') return composed
+    return {
+      ...composed,
+      sections: [...composed.sections, { id: 'kokoro-speak:voice', text: voiceRules, scope: 'session' }],
+    }
   })
 
   on('command.run', { command: 'speak' }, async ($, e) => ({ text: await runCommand($, e.args) }))

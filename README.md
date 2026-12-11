@@ -56,10 +56,10 @@ Restart Claude Code. On the first session the plugin builds its environment in
 the background (`~/.claude/claude-speak/build.log`); speech starts once it is
 ready.
 
-Then tell Claude how to use the voice: copy
-[`docs/CLAUDE.md.example`](docs/CLAUDE.md.example) into your `~/.claude/CLAUDE.md`
-(or a project's `CLAUDE.md`) and adjust it to taste. Without it, Claude does not
-know to mark anything, and stays silent.
+The plugin tells Claude how to use the voice by itself: it adds the rules in
+[`prompts/voice.md`](prompts/voice.md) to Claude's system prompt. To change what
+gets spoken, write your preferences in your own `CLAUDE.md` (for example "speak
+the entire reply" or "only speak questions"); they take precedence.
 
 ## Usage
 
@@ -105,8 +105,9 @@ Claude Code ── plugin (hooks/register.ts) ── server/client.py ── Uni
                queues the 🎤 parts            when needed           Windows playback
 ```
 
-- `hooks/register.ts` is a Claude Code plugin module. It hooks `turn.step` to
-  read each step's text when the model finishes it, `turn.complete` and
+- `hooks/register.ts` is a Claude Code plugin module. It hooks `prompt.compose`
+  to add the voice rules to the system prompt, `turn.step` to read each step's
+  text when the model finishes it, `turn.complete` and
   `tool.call` for the sounds, and `session.start` to warm the server up. A timer
   delivers queued messages one at a time.
 - `server/client.py` (system `python3`, standard library only) builds the Nix
