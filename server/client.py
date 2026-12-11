@@ -7,6 +7,7 @@ Usage:
   client.py stop               silence everything
   client.py warmup             build the env and start the server in the background
   client.py status             print the server status and mute state as JSON
+  client.py voice [NAME]       list the voices, or make NAME the main voice
 
 Stdlib only: runs with the system python3. Each call returns once its request is
 delivered (or dropped), so the plugin can keep messages in order.
@@ -23,6 +24,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
+import voices  # noqa: E402
 
 SERVER_START_WAIT = 120
 
@@ -163,6 +165,27 @@ def status():
     print(json.dumps(state))
 
 
+def voice(args):
+    """List the voices, or save NAME as the main voice in the user's .env."""
+    if not args:
+        config = common.load_config()
+        print(voices.describe(config["CLAUDE_SPEAK_VOICE"], common.voice_pool(config)))
+        return
+    name = "".join(args).strip().lower()
+    unknown = voices.unknown_parts(name)
+    if unknown:
+        sys.exit(f"Unknown voice: {', '.join(unknown)}. Run /speak voice to list them.")
+    common.set_env_values(common.ENV_FILES[0], {"CLAUDE_SPEAK_VOICE": name},
+                          disable=("CLAUDE_SPEAK_VOICES",))
+    config = common.load_config()
+    if config["CLAUDE_SPEAK_VOICE"] != name:
+        sys.exit(f"Saved {name}, but CLAUDE_SPEAK_VOICE={config['CLAUDE_SPEAK_VOICE']} "
+                 "from the environment or the repository's .env overrides it.")
+    pool = common.voice_pool(config)
+    print(f"Main voice: {name}. The next conversation to speak gets it; others take, "
+          f"in order: {', '.join(pool[1:]) or 'the same voice'}.")
+
+
 def main():
     setup_data_dir()
     command, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("status", [])
@@ -182,6 +205,8 @@ def main():
             warmup()
     elif command == "status":
         status()
+    elif command == "voice":
+        voice(args)
     else:
         sys.exit(f"unknown command: {command}")
 

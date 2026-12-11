@@ -1,6 +1,8 @@
 """Paths and configuration shared by the client and the server (stdlib only)."""
 import os
 
+import voices
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.environ.get("CLAUDE_SPEAK_HOME") or os.path.expanduser("~/.claude/claude-speak")
 SOCK = os.path.join(DATA_DIR, "tts.sock")
@@ -15,9 +17,11 @@ CLIENT_LOG = os.path.join(DATA_DIR, "client.log")
 BUILD_LOG = os.path.join(DATA_DIR, "build.log")
 
 DEFAULTS = {
-    # Space-separated pool; each conversation takes the first voice not in use.
-    # A voice may be a blend such as "af_heart,af_bella".
-    "CLAUDE_SPEAK_VOICES": "zf_xiaoxiao zf_xiaobei zf_xiaoni zf_xiaoyi",
+    # The main voice: the first conversation to speak gets it, the next ones its
+    # language's other voices. A blend such as "af_heart,af_bella" works too.
+    "CLAUDE_SPEAK_VOICE": "zf_xiaoxiao",
+    # Optional: an explicit, space-separated pool, used instead of the above.
+    "CLAUDE_SPEAK_VOICES": "",
     # auto prefers paplay (WSL included, through WSLg); or windows, or paplay.
     "CLAUDE_SPEAK_PLAYER": "auto",
     "CLAUDE_SPEAK_SPEED": "1.0",
@@ -49,6 +53,42 @@ def load_config():
         if key in os.environ:
             config[key] = os.environ[key]
     return config
+
+
+def voice_pool(config):
+    """The voices conversations take, in order: an explicit pool, or the main voice's."""
+    explicit = config["CLAUDE_SPEAK_VOICES"].split()
+    return explicit or voices.pool_for(config["CLAUDE_SPEAK_VOICE"] or DEFAULTS["CLAUDE_SPEAK_VOICE"])
+
+
+def set_env_values(path, values, disable=()):
+    """Set `values` in the .env at `path`, keeping its other lines and comments, and
+    comment out any setting named in `disable`."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    pending = dict(values)
+    out = []
+    for line in lines:
+        key = line.strip().removeprefix("export ").partition("=")[0].strip()
+        if line.lstrip().startswith("#") or "=" not in line:
+            out.append(line)
+        elif key in pending:
+            out.append(f"{key}={pending.pop(key)}")
+        elif key in values:
+            continue  # a duplicate of a key already set above
+        elif key in disable:
+            out.append(f"# {line.strip()}  (turned off: the main voice decides the pool)")
+        else:
+            out.append(line)
+    out += [f"{key}={value}" for key, value in pending.items()]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    os.replace(tmp, path)
 
 
 def number(config, key):

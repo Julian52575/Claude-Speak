@@ -8,7 +8,7 @@ connection on a Unix socket:
   {"type": "stop"}                                silence everything
 While anything is queued or playing, requests from that conversation are queued
 and requests from any other conversation are ignored. Each conversation gets its
-own voice from the CLAUDE_SPEAK_VOICES pool.
+own voice: the main voice first, then its language's others (common.voice_pool).
 """
 import fcntl
 import json
@@ -68,6 +68,8 @@ clips_playing = 0
 last_clip_end = 0.0
 # session -> {"voice": name, "last": time}
 sessions = {}
+# The pool the assignments in `sessions` were made from.
+sessions_pool = None
 config = common.load_config()
 
 
@@ -124,7 +126,7 @@ def voice_for(session):
     if session in sessions:
         sessions[session]["last"] = now
         return sessions[session]["voice"]
-    pool = config["CLAUDE_SPEAK_VOICES"].split() or common.DEFAULTS["CLAUDE_SPEAK_VOICES"].split()
+    pool = common.voice_pool(config)
     taken = {v["voice"] for s, v in sessions.items() if now - v["last"] < idle}
     free = [v for v in pool if v not in taken]
     if free:
@@ -243,7 +245,7 @@ def trim_logs():
 
 def handle(request):
     """Decide on one request; called with `lock` held."""
-    global generation, pending, speaker, config
+    global generation, pending, speaker, config, sessions_pool
     kind = request.get("type")
     if kind == "stop":
         generation += 1
@@ -259,6 +261,11 @@ def handle(request):
         log(f"ignored {str(session)[:8]}: busy with {str(speaker)[:8]}")
         return
     config = common.load_config()
+    pool = common.voice_pool(config)
+    if pool != sessions_pool:
+        # A new main voice applies at once: the next conversation to speak gets it.
+        sessions.clear()
+        sessions_pool = pool
     job = dict(request)
     if kind == "say":
         pronunciations = speech_text.load_pronunciations(common.PRONUNCIATIONS_FILE)
@@ -284,7 +291,7 @@ def handle(request):
 
 def main():
     trim_logs()
-    get_pipeline(lang_for(config["CLAUDE_SPEAK_VOICES"].split()[0]))
+    get_pipeline(lang_for(common.voice_pool(config)[0]))
     if os.path.exists(common.SOCK):
         os.unlink(common.SOCK)
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

@@ -18,8 +18,9 @@ I'll check the test suite first.        <- shown, not spoken
   the model has written it, before that step's tools run.
 - **Natural voices, locally.** Kokoro runs on the CPU. Text never leaves your
   machine; the model and voices are downloaded once from Hugging Face.
-- **One voice per conversation.** Each Claude Code session takes the first free
-  voice from a pool, so you can tell sessions apart by ear.
+- **One voice per conversation.** Pick a main voice with `/speak voice`: the
+  first conversation to speak gets it, and the next ones get other voices of
+  the same language, so you can tell sessions apart by ear.
 - **No talking over each other.** Messages from one conversation are queued and
   played in order with a short pause between them; while one conversation
   speaks, others are not spoken.
@@ -74,6 +75,8 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak mute` | Stop speaking and stay silent, in every conversation |
 | `/speak unmute` | Speak again |
 | `/speak stop` | Stop what is playing now |
+| `/speak voice` | List the voices, by language and gender |
+| `/speak voice <name>` | Make `<name>` the main voice, e.g. `/speak voice af_bella` |
 
 Claude also accepts `<speak>...</speak>` as the marker.
 
@@ -85,7 +88,8 @@ restart needed.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `CLAUDE_SPEAK_VOICES` | `zf_xiaoxiao zf_xiaobei zf_xiaoni zf_xiaoyi` | Voice pool, space-separated; blends with commas (`af_heart,af_bella`) |
+| `CLAUDE_SPEAK_VOICE` | `zf_xiaoxiao` | Main voice (set with `/speak voice`): the first conversation gets it, the next ones its language's other voices, same gender first. Blends with commas (`af_heart,af_bella`) |
+| `CLAUDE_SPEAK_VOICES` | empty | Optional explicit pool, space-separated, used instead of the main voice's |
 | `CLAUDE_SPEAK_PLAYER` | `auto` | `paplay`, `windows` (WSL only), or `auto`: paplay when a sound server is reachable, else Windows audio on WSL |
 | `CLAUDE_SPEAK_SPEED` | `1.0` | Speaking speed |
 | `CLAUDE_SPEAK_PAUSE` | `2.0` | Seconds between messages |

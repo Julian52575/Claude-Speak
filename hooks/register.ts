@@ -103,7 +103,12 @@ async function refreshStatus($: EngineInterface): Promise<void> {
 }
 
 async function runCommand($: EngineInterface, args: string): Promise<string> {
-  const action = args.trim().toLowerCase()
+  const [action = '', ...rest] = args.trim().toLowerCase().split(/\s+/)
+  if (action === 'voice') {
+    const ran = await $.process.run(['python3', client, 'voice', ...rest])
+    await refreshStatus($)
+    return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
+  }
   if (action === 'mute' || action === 'unmute') {
     await $.fs.write(`${dataDir}/mute`, action === 'mute' ? 'on\n' : 'off\n')
     if (action === 'mute') queue(['stop'])
@@ -115,7 +120,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     return 'Stopped speaking.'
   }
   if (action !== '' && action !== 'status') {
-    return 'Usage: /speak [status|mute|unmute|stop]'
+    return 'Usage: /speak [status|mute|unmute|stop|voice [name]]'
   }
   const ran = await $.process.run(['python3', client, 'status'])
   try {
@@ -148,8 +153,8 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'speak',
-      description: 'Claude-Speak: show status, or mute, unmute or stop the voice',
-      argumentHint: '[status|mute|unmute|stop]',
+      description: 'Claude-Speak: status, mute, unmute, stop, or choose the main voice',
+      argumentHint: '[status|mute|unmute|stop|voice [name]]',
       immediate: true,
     })
     // Build the env on first run and load the model now, not at the first reply.
