@@ -1,4 +1,5 @@
 import os
+import random
 import sys
 import tempfile
 import unittest
@@ -8,24 +9,47 @@ import common  # noqa: E402
 import voices  # noqa: E402
 
 
-class PoolTest(unittest.TestCase):
-    def test_main_voice_first_then_same_language_and_gender(self):
-        pool = voices.pool_for("zf_xiaoxiao")
-        self.assertEqual(pool[:4], ["zf_xiaoxiao", "zf_xiaobei", "zf_xiaoni", "zf_xiaoyi"])
-        self.assertTrue(all(v.startswith("zm_") for v in pool[4:]))
+class TiersTest(unittest.TestCase):
+    def test_main_voice_then_language_then_english_by_gender(self):
+        tiers = voices.tiers_for("zf_xiaoxiao")
+        self.assertEqual(tiers[0], ["zf_xiaoxiao"])
+        self.assertEqual(tiers[1], ["zf_xiaobei", "zf_xiaoni", "zf_xiaoyi"])
+        self.assertEqual(tiers[2], ["zm_yunjian", "zm_yunxi", "zm_yunxia", "zm_yunyang"])
+        self.assertTrue(tiers[3] and all(v[:2] in ("af", "bf") for v in tiers[3]))
+        self.assertTrue(tiers[4] and all(v[:2] in ("am", "bm") for v in tiers[4]))
 
-    def test_a_male_main_voice_puts_male_voices_first(self):
-        self.assertEqual(voices.pool_for("bm_george")[:4], ["bm_george", "bm_daniel", "bm_fable", "bm_lewis"])
+    def test_an_english_main_voice_lists_each_voice_once(self):
+        tiers = voices.tiers_for("bm_george")
+        flat = [v for tier in tiers for v in tier]
+        self.assertEqual(len(flat), len(set(flat)))
+        self.assertEqual(tiers[1], ["bm_daniel", "bm_fable", "bm_lewis"])
+        self.assertIn("am_adam", tiers[3])
 
-    def test_a_blend_leads_its_first_voice_language(self):
-        pool = voices.pool_for("af_heart,af_bella")
-        self.assertEqual(pool[0], "af_heart,af_bella")
-        self.assertTrue(all(v[0] == "a" for v in pool))
+    def test_a_blend_is_the_main_voice_and_leads_its_first_voice_language(self):
+        tiers = voices.tiers_for("af_heart,af_bella")
+        self.assertEqual(tiers[0], ["af_heart,af_bella"])
+        self.assertIn("af_bella", tiers[1])
 
-    def test_an_explicit_pool_wins(self):
-        config = dict(common.DEFAULTS, CLAUDE_SPEAK_VOICES="ff_siwis jf_alpha")
-        self.assertEqual(common.voice_pool(config), ["ff_siwis", "jf_alpha"])
+    def test_an_explicit_pool_is_its_first_voice_then_the_rest(self):
+        config = dict(common.DEFAULTS, CLAUDE_SPEAK_VOICES="ff_siwis jf_alpha if_sara")
+        self.assertEqual(common.voice_tiers(config), [["ff_siwis"], ["jf_alpha", "if_sara"]])
 
+
+class PickTest(unittest.TestCase):
+    def test_the_main_voice_comes_first(self):
+        self.assertEqual(voices.pick(voices.tiers_for("zf_xiaoxiao"), set()), "zf_xiaoxiao")
+
+    def test_a_random_free_voice_of_the_first_tier_that_has_one(self):
+        tiers = [["main"], ["a", "b", "c"], ["d"]]
+        picked = {voices.pick(tiers, {"main", "b"}, random.Random(seed)) for seed in range(50)}
+        self.assertEqual(picked, {"a", "c"})
+        self.assertEqual(voices.pick(tiers, {"main", "a", "b", "c"}), "d")
+
+    def test_none_when_every_voice_is_taken(self):
+        tiers = [["main"], ["a"], []]
+        self.assertIsNone(voices.pick(tiers, {"main", "a"}))
+
+class NamesTest(unittest.TestCase):
     def test_unknown_names_are_reported(self):
         self.assertEqual(voices.unknown_parts("af_bella"), [])
         self.assertEqual(voices.unknown_parts("af_bela,af_heart"), ["af_bela"])

@@ -3,6 +3,7 @@
 A voice name starts with its language letter and gender letter: zf_xiaoxiao is a
 Mandarin Chinese (z) female (f) voice. A blend joins names with commas.
 """
+import random
 
 LANGUAGES = {
     "a": ("EN-US", "American English"),
@@ -83,22 +84,48 @@ def unknown_parts(voice):
     return [p or "(empty)" for p in parts if p not in CATALOG]
 
 
-def pool_for(main):
-    """The main voice first, then its language's voices: same gender, then the other."""
+ENGLISH = "ab"
+
+
+def tiers_for(main):
+    """The voices conversations take, as tiers tried in order: the main voice, then
+    its language and gender, its language and the other gender, English and its
+    gender, English and the other gender. A voice is in its first tier only."""
     first = main.split(",")[0].strip()
     lang, gender = first[:1], first[1:2]
-    same_language = [v for v in CATALOG if v[0] == lang]
-    ordered = [v for v in same_language if v[1] == gender] + [v for v in same_language if v[1] != gender]
-    return [main] + [v for v in ordered if v != main]
+    other = {"f": "m", "m": "f"}.get(gender, "")
+    tiers, seen = [[main]], {main}
+    for langs, g in ((lang, gender), (lang, other), (ENGLISH, gender), (ENGLISH, other)):
+        tier = [v for v in CATALOG if v[0] in langs and v[1] == g and v not in seen]
+        seen.update(tier)
+        tiers.append(tier)
+    return tiers
 
 
-def describe(main, pool):
-    """The text /speak voice shows: the main voice, the pool and every voice."""
+def pick(tiers, taken, rng=random):
+    """A random free voice from the first tier that has one; None when all are taken."""
+    for tier in tiers:
+        free = [v for v in tier if v not in taken]
+        if free:
+            return rng.choice(free)
+    return None
+
+
+def describe_tiers(tiers):
+    """One line per tier after the main voice, as /speak voice shows them."""
+    return [f"  {i}. {', '.join(tier) or '(none)'}" for i, tier in enumerate(tiers[1:], 1)]
+
+
+def describe(main, tiers):
+    """The text /speak voice shows: the main voice, the tiers and every voice."""
     first = main.split(",")[0]
     code, name = LANGUAGES.get(first[:1], ("?", "unknown language"))
     lines = [
         f"Main voice: {main} ({GENDER_SIGNS.get(first[1:2], '')} {code}, {name})",
-        f"Conversations take, in order: {', '.join(pool)}",
+        f"The first conversation to speak gets {tiers[0][0]}; each next one a random",
+        "free voice from the first of these groups that has one:",
+        *describe_tiers(tiers),
+        "When every voice is in use, a new conversation is not spoken and is warned.",
         "",
         "Voices (* main):",
     ]

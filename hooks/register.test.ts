@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { spokenParts, statusEntry } from './register'
+import { refusalOf, spokenParts, statusEntry } from './register'
 
 test('microphone pairs and speak tags are both spoken, in order', async () => {
   const reply = 'Intro 🎤 First part. 🎤 detail <speak>Second part.</speak> end 🎤Third.🎤'
@@ -22,4 +22,16 @@ test('the status entry shows gender, language and name, and 🔊 while speaking'
   expect(statusEntry('zf_xiaoxiao', true, false)).toBe('🎤 ♀️ ZH 🔊 xiaoxiao')
   expect(statusEntry('bm_george,bm_lewis', true, false)).toBe('🎤 ♂️ EN-GB 🔊 george+lewis')
   expect(statusEntry('zf_xiaoxiao', true, true)).toBe('🎤 🔇 muted')
+})
+
+test('a refused conversation shows that no voice is free until it gets one', async () => {
+  expect(statusEntry(undefined, false, false, true)).toBe('🎤 ⚠️ no free voice')
+  expect(statusEntry('zf_xiaobei', false, false, true)).toBe('🎤 ♀️ ZH xiaobei')
+})
+
+test('the server reply names a refusal only when there is one', async () => {
+  expect(refusalOf('{"refused": "all 54 voices are in use"}')).toBe('all 54 voices are in use')
+  expect(refusalOf('{"voice": "zf_xiaoni"}')).toBeUndefined()
+  expect(refusalOf('{}')).toBeUndefined()
+  expect(refusalOf('not json')).toBeUndefined()
 })

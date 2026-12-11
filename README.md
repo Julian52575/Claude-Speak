@@ -19,8 +19,12 @@ I'll check the test suite first.        <- shown, not spoken
 - **Natural voices, locally.** Kokoro runs on the CPU. Text never leaves your
   machine; the model and voices are downloaded once from Hugging Face.
 - **One voice per conversation.** Pick a main voice with `/speak voice`: the
-  first conversation to speak gets it, and the next ones get other voices of
-  the same language, so you can tell sessions apart by ear.
+  first conversation to speak gets it, and each next one a random free voice,
+  so you can tell sessions apart by ear. It is taken from the first of these
+  groups with a free voice: same gender and language as the main voice, other
+  gender and same language, same gender in English, other gender in English.
+  When every voice is in use, a new conversation stays silent and Claude is
+  warned in it.
 - **No talking over each other.** Messages from one conversation are queued and
   played in order with a short pause between them; while one conversation
   speaks, others are not spoken.
@@ -92,8 +96,8 @@ restart needed.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `CLAUDE_SPEAK_VOICE` | `zf_xiaoxiao` | Main voice (set with `/speak voice`): the first conversation gets it, the next ones its language's other voices, same gender first. Blends with commas (`af_heart,af_bella`) |
-| `CLAUDE_SPEAK_VOICES` | empty | Optional explicit pool, space-separated, used instead of the main voice's |
+| `CLAUDE_SPEAK_VOICE` | `zf_xiaoxiao` | Main voice (set with `/speak voice`): the first conversation gets it, the next ones a random voice of its language (same gender first), then of English. Blends with commas (`af_heart,af_bella`) |
+| `CLAUDE_SPEAK_VOICES` | empty | Optional explicit pool, space-separated, used instead: its first voice is the main one, the others are picked at random |
 | `CLAUDE_SPEAK_PLAYER` | `auto` | `paplay`, `windows` (WSL only), or `auto`: paplay when a sound server is reachable, else Windows audio on WSL |
 | `CLAUDE_SPEAK_SPEED` | `1.0` | Speaking speed |
 | `CLAUDE_SPEAK_VOLUME` | `100` | Volume of speech and sounds, 1 to 100 (set with `/speak volume`) |
@@ -129,7 +133,8 @@ Claude Code ── plugin (hooks/register.ts) ── server/client.py ── Uni
   delivers queued messages one at a time.
 - `server/client.py` (system `python3`, standard library only) builds the Nix
   environment on first use, starts the server, and delivers one request.
-- `server/server.py` keeps Kokoro loaded, assigns voices, generates speech
+- `server/server.py` keeps Kokoro loaded, assigns voices (answering a refusal
+  that the plugin turns into a warning when none is free), generates speech
   sentence by sentence and plays it in order (`server/players.py`: `paplay`,
   or a single long-lived PowerShell player on WSL).
 

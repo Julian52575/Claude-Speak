@@ -2,7 +2,7 @@
 """Talks to the Claude-Speak server, starting it (and building its Nix env) when needed.
 
 Usage:
-  client.py say SESSION        text on stdin
+  client.py say SESSION        text on stdin; prints the server's reply as JSON
   client.py sound SESSION KIND KIND is done or error
   client.py stop               silence everything
   client.py warmup             build the env and start the server in the background
@@ -154,43 +154,57 @@ def retire_stale_servers():
 
 
 def try_send(request):
+    """Deliver a request and return the server's reply, or None if it is not running."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.connect(common.SOCK)
             s.sendall(json.dumps(request).encode("utf-8"))
-        return True
+            s.shutdown(socket.SHUT_WR)
+            s.settimeout(10)
+            data = b"".join(iter(lambda: s.recv(65536), b""))
+    except socket.timeout:
+        return {}
     except OSError:
-        return False
+        return None
+    try:
+        reply = json.loads(data)
+    except ValueError:
+        return {}
+    return reply if isinstance(reply, dict) else {}
 
 
 def send(request):
-    """Deliver a request, starting the server if needed. Senders take turns, so
-    while the server starts the earliest request still reaches it first."""
+    """Deliver a request, starting the server if needed, and return its reply ({}
+    when dropped). Senders take turns, so while the server starts the earliest
+    request still reaches it first."""
     with open(os.path.join(common.DATA_DIR, "send.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         retire_stale_servers()
-        if try_send(request):
-            return
+        reply = try_send(request)
+        if reply is not None:
+            return reply
         if not env_is_current():
             # Build in the background: an outdated env keeps serving meanwhile.
             detach(["warmup"])
         if not env_ready():
             # A missing env takes minutes to build: drop this request.
             log(f"dropped {request.get('type')}: server env not built yet")
-            return
+            return {}
         start_server()
         started = time.monotonic()
         deadline = started + SERVER_START_WAIT
         while time.monotonic() < deadline:
             time.sleep(0.5)
-            if try_send(request):
-                return
+            reply = try_send(request)
+            if reply is not None:
+                return reply
             # A server that found the lock still held has exited: start another.
             # The lock keeps it to one, so a spare start is harmless.
             if time.monotonic() - started > 5:
                 start_server()
                 started = time.monotonic()
         log(f"dropped {request.get('type')}: server did not start, see {common.SERVER_LOG}")
+        return {}
 
 
 def detach(args):
@@ -204,7 +218,7 @@ def detach(args):
 def warmup():
     retire_stale_servers()
     build_env()
-    if env_ready() and not try_send({"type": "ping"}):
+    if env_ready() and try_send({"type": "ping"}) is None:
         start_server()
 
 
@@ -226,7 +240,7 @@ def voice(args):
     """List the voices, or save NAME as the main voice in the user's .env."""
     if not args:
         config = common.load_config()
-        print(voices.describe(config["CLAUDE_SPEAK_VOICE"], common.voice_pool(config)))
+        print(voices.describe(config["CLAUDE_SPEAK_VOICE"], common.voice_tiers(config)))
         return
     name = "".join(args).strip().lower()
     unknown = voices.unknown_parts(name)
@@ -238,9 +252,10 @@ def voice(args):
     if config["CLAUDE_SPEAK_VOICE"] != name:
         sys.exit(f"Saved {name}, but CLAUDE_SPEAK_VOICE={config['CLAUDE_SPEAK_VOICE']} "
                  "from the environment or the repository's .env overrides it.")
-    pool = common.voice_pool(config)
-    print(f"Main voice: {name}. The next conversation to speak gets it; others take, "
-          f"in order: {', '.join(pool[1:]) or 'the same voice'}.")
+    tiers = common.voice_tiers(config)
+    print("\n".join([f"Main voice: {name}. The next conversation to speak gets it; each other",
+                     "one a random free voice from the first of these groups that has one:",
+                     *voices.describe_tiers(tiers)]))
 
 
 def save_setting(key, value):
@@ -285,8 +300,10 @@ def main():
     command, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("status", [])
     if command == "say":
         text = sys.stdin.read()
+        reply = {}
         if text.strip() and not common.is_muted():
-            send({"type": "say", "session": args[0], "text": text})
+            reply = send({"type": "say", "session": args[0], "text": text})
+        print(json.dumps(reply))
     elif command == "sound":
         if not common.is_muted():
             send({"type": "sound", "session": args[0], "kind": args[1]})

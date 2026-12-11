@@ -2,13 +2,14 @@
 or through paplay (PulseAudio, PipeWire) on Linux; see players.py.
 
 Keeps the model loaded so speech starts quickly. Clients send one JSON object per
-connection on a Unix socket:
-  {"type": "say", "session": id, "text": text}    speak text
+connection on a Unix socket, then read one JSON object back:
+  {"type": "say", "session": id, "text": text}    speak text; answers
+                                                  {"refused": reason} when no voice is free
   {"type": "sound", "session": id, "kind": kind}  play the configured done/error sound
   {"type": "stop"}                                silence everything
 While anything is queued or playing, requests from that conversation are queued
 and requests from any other conversation are ignored. Each conversation gets its
-own voice: the main voice first, then its language's others (common.voice_pool).
+own voice: the main voice first, then a random free one (common.voice_tiers).
 """
 import fcntl
 import json
@@ -69,8 +70,8 @@ clips_playing = 0
 last_clip_end = 0.0
 # session -> {"voice": name, "last": time}
 sessions = {}
-# The pool the assignments in `sessions` were made from.
-sessions_pool = None
+# The tiers the assignments in `sessions` were made from.
+sessions_tiers = None
 config = common.load_config()
 
 
@@ -121,20 +122,18 @@ def player_exited(source):
 
 
 def voice_for(session):
-    """The conversation's voice: kept while it talks, else the first free one."""
+    """The conversation's voice: kept while it talks, else a free one (voices.pick);
+    None when every voice is in use."""
     now = time.time()
     idle = common.number(config, "CLAUDE_SPEAK_IDLE_MINUTES") * 60
     if session in sessions:
         sessions[session]["last"] = now
         return sessions[session]["voice"]
-    pool = common.voice_pool(config)
     taken = {v["voice"] for s, v in sessions.items() if now - v["last"] < idle}
-    free = [v for v in pool if v not in taken]
-    if free:
-        voice = free[0]
-    else:
-        # Every voice is in use: share the one whose conversation spoke least recently.
-        voice = min(sessions.values(), key=lambda v: v["last"])["voice"]
+    voice = voices.pick(common.voice_tiers(config), taken)
+    if voice is None:
+        return None
+    # The voice may still belong to a conversation idle past the limit.
     for s in [s for s, v in sessions.items() if v["voice"] == voice]:
         del sessions[s]
     sessions[session] = {"voice": voice, "last": now}
@@ -251,8 +250,8 @@ def trim_logs():
 
 
 def handle(request):
-    """Decide on one request; called with `lock` held."""
-    global generation, pending, speaker, config, sessions_pool
+    """Decide on one request and return the reply; called with `lock` held."""
+    global generation, pending, speaker, config, sessions_tiers
     kind = request.get("type")
     if kind == "stop":
         generation += 1
@@ -260,26 +259,30 @@ def handle(request):
             player.stop()
         played.notify_all()
         log("stopped")
-        return
+        return {}
     if kind not in ("say", "sound"):
-        return
+        return {}
     session = request.get("session")
     if is_busy() and session != speaker:
         log(f"ignored {str(session)[:8]}: busy with {str(speaker)[:8]}")
-        return
+        return {}
     config = common.load_config()
-    pool = common.voice_pool(config)
-    if pool != sessions_pool:
+    tiers = common.voice_tiers(config)
+    if tiers != sessions_tiers:
         # A new main voice applies at once: the next conversation to speak gets it.
         sessions.clear()
-        sessions_pool = pool
+        sessions_tiers = tiers
     job = dict(request)
     if kind == "say":
         pronunciations = speech_text.load_pronunciations(common.PRONUNCIATIONS_FILE)
         job["text"] = speech_text.to_speech(request.get("text", ""), pronunciations)
         if not job["text"]:
-            return
+            return {}
         job["voice"] = voice_for(session)
+        if job["voice"] is None:
+            count = sum(len(tier) for tier in tiers)
+            log(f"refused {str(session)[:8]}: all {count} voices in use")
+            return {"refused": f"all {count} voices are in use by other conversations"}
         log(f"accepted {str(session)[:8]}: {job['text'][:50]!r}")
     # A changed player setting applies once nothing is playing.
     if not player or not player.is_alive() or (
@@ -288,17 +291,18 @@ def handle(request):
             restart_player()
         except RuntimeError as e:
             log(f"dropped {kind}: {e}")
-            return
+            return {}
     speaker = session
     pending += 1
     remove_old_wavs()
     jobs.put((job, generation))
     write_status()
+    return {"voice": job.get("voice")}
 
 
 def main():
     trim_logs()
-    get_pipeline(lang_for(common.voice_pool(config)[0]))
+    get_pipeline(lang_for(common.voice_tiers(config)[0][0]))
     if os.path.exists(common.SOCK):
         os.unlink(common.SOCK)
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -319,13 +323,17 @@ def main():
                 continue
             with conn:
                 data = b"".join(iter(lambda: conn.recv(65536), b""))
-            last_used = time.monotonic()
-            try:
-                request = json.loads(data)
-            except ValueError:
-                continue
-            with lock:
-                handle(request)
+                last_used = time.monotonic()
+                try:
+                    request = json.loads(data)
+                except ValueError:
+                    continue
+                with lock:
+                    reply = handle(request) or {}
+                try:
+                    conn.sendall(json.dumps(reply).encode("utf-8"))
+                except OSError:
+                    pass  # the client did not wait for the reply
     finally:
         if os.path.exists(common.SOCK):
             os.unlink(common.SOCK)

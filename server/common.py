@@ -17,10 +17,12 @@ CLIENT_LOG = os.path.join(DATA_DIR, "client.log")
 BUILD_LOG = os.path.join(DATA_DIR, "build.log")
 
 DEFAULTS = {
-    # The main voice: the first conversation to speak gets it, the next ones its
-    # language's other voices. A blend such as "af_heart,af_bella" works too.
+    # The main voice: the first conversation to speak gets it, the next ones a
+    # random voice of its language, then of English. A blend such as
+    # "af_heart,af_bella" works too.
     "CLAUDE_SPEAK_VOICE": "zf_xiaoxiao",
-    # Optional: an explicit, space-separated pool, used instead of the above.
+    # Optional: an explicit, space-separated pool, used instead of the above: its
+    # first voice is the main one, the others are picked at random.
     "CLAUDE_SPEAK_VOICES": "",
     # auto prefers paplay (WSL included, through WSLg); or windows, or paplay.
     "CLAUDE_SPEAK_PLAYER": "auto",
@@ -60,10 +62,13 @@ def load_config():
     return config
 
 
-def voice_pool(config):
-    """The voices conversations take, in order: an explicit pool, or the main voice's."""
+def voice_tiers(config):
+    """The voice tiers conversations pick from (voices.tiers_for); an explicit pool
+    is two tiers: its first voice, then the others."""
     explicit = config["CLAUDE_SPEAK_VOICES"].split()
-    return explicit or voices.pool_for(config["CLAUDE_SPEAK_VOICE"] or DEFAULTS["CLAUDE_SPEAK_VOICE"])
+    if explicit:
+        return [explicit[:1], explicit[1:]]
+    return voices.tiers_for(config["CLAUDE_SPEAK_VOICE"] or DEFAULTS["CLAUDE_SPEAK_VOICE"])
 
 
 def set_env_values(path, values, disable=()):

@@ -23,6 +23,9 @@ let dataDir = ''
 let statusText = '🎤'
 // The rules that tell Claude what to mark for speaking, from ../prompts/voice.md.
 let voiceRules = ''
+// Set while the server refuses this conversation because every voice is in use;
+// the conversation is warned once each time it becomes set.
+let refusal: string | undefined
 
 /** The marked parts of a reply, in order, leaving out markers shown inside code. */
 export function spokenParts(text: string): string[] {
@@ -36,18 +39,51 @@ function queue(args: string[], stdin?: string): void {
   outbox.push({ args, stdin })
 }
 
+/** The reason the server refused a `say`, from the client's JSON reply. */
+export function refusalOf(stdout: string): string | undefined {
+  try {
+    const reply = JSON.parse(stdout)
+    return typeof reply?.refused === 'string' ? reply.refused : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function noteReply($: EngineInterface, stdout: string): Promise<void> {
+  const reason = refusalOf(stdout)
+  const isNew = reason !== undefined && refusal === undefined
+  if (reason === undefined && stdout.trim() === '{}') return // dropped or muted: no news
+  refusal = reason
+  await refreshStatus($)
+  if (!isNew) return
+  $.ui.toast(`Claude-Speak: this conversation is not spoken (${reason}).`)
+  await $.session.append({
+    message: {
+      type: 'user',
+      content: [{
+        type: 'text',
+        text:
+          `Claude-Speak warning: your voice is not played in this conversation: ${reason}. ` +
+          'Tell the user briefly in your next reply. It plays again once a voice frees up ' +
+          '(after another conversation stays quiet for the idle time).',
+      }],
+    },
+  }).catch(() => undefined)
+}
+
 async function pump($: EngineInterface): Promise<void> {
   if (isSending || outbox.length === 0) return
   isSending = true
   try {
     while (outbox.length > 0) {
       const request = outbox.shift() as Request
-      await $.process
+      const ran = await $.process
         .run(['python3', client, ...request.args], {
           stdin: request.stdin,
           timeoutMs: SEND_TIMEOUT_MS,
         })
         .catch(() => undefined)
+      if (request.args[0] === 'say' && ran?.exitCode === 0) await noteReply($, ran.stdout)
     }
   } finally {
     isSending = false
@@ -74,8 +110,14 @@ const LANGUAGES: Record<string, string> = {
 const GENDERS: Record<string, string> = { f: '♀️', m: '♂️' }
 
 /** The status line entry: 🎤, then the voice's gender, language and name, 🔊 while speaking. */
-export function statusEntry(voice: string | undefined, isSpeaking: boolean, isMuted: boolean): string {
+export function statusEntry(
+  voice: string | undefined,
+  isSpeaking: boolean,
+  isMuted: boolean,
+  isRefused = false,
+): string {
   if (isMuted) return '🎤 🔇 muted'
+  if (isRefused && voice === undefined) return '🎤 ⚠️ no free voice'
   const parts = (voice ?? '').split(',').filter(part => part !== '')
   const first = parts[0]
   if (first === undefined) return '🎤'
@@ -96,7 +138,7 @@ async function refreshStatus($: EngineInterface): Promise<void> {
   } catch {
     // No status file: the server is not running.
   }
-  const text = statusEntry(voice, isSpeaking, await isMuted($))
+  const text = statusEntry(voice, isSpeaking, await isMuted($), refusal !== undefined)
   if (text !== statusText) {
     statusText = text
     $.ui.invalidate('ui.render')
@@ -129,7 +171,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     const voice = status.voices?.[session]
     return [
       `Claude-Speak: ${status.muted ? 'muted' : 'on'}`,
-      `voice for this conversation: ${voice ?? 'assigned when it first speaks'}`,
+      `voice for this conversation: ${voice ?? (refusal ? `none, ${refusal}` : 'assigned when it first speaks')}`,
       `volume: ${status.volume}`,
       `reply language: ${status.language}`,
       `speaking now: ${status.speaking === session ? 'yes' : status.speaking ? 'another conversation' : 'no'}`,
