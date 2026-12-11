@@ -1,6 +1,6 @@
 {
   "name": "kokoro-speak",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Claude reads its replies aloud with Kokoro TTS: only the parts it wraps in <speak> tags.",
   "author": {
     "name": "Julian52575"
