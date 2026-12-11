@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { spokenParts } from './register'
+import { spokenParts, statusEntry } from './register'
 
 test('microphone pairs and speak tags are both spoken, in order', async () => {
   const reply = 'Intro 🎤 First part. 🎤 detail <speak>Second part.</speak> end 🎤Third.🎤'
@@ -14,4 +14,12 @@ test('markers shown inside code are not spoken', async () => {
 
 test('a reply with no markers stays silent', async () => {
   expect(spokenParts('Nothing to say out loud here.')).toEqual([])
+})
+
+test('the status entry shows gender, flag and name, and 🔊 while speaking', async () => {
+  expect(statusEntry(undefined, false, false)).toBe('🎤')
+  expect(statusEntry('zf_xiaoxiao', false, false)).toBe('🎤 ♀️🇨🇳 xiaoxiao')
+  expect(statusEntry('zf_xiaoxiao', true, false)).toBe('🎤 ♀️🇨🇳 🔊 xiaoxiao')
+  expect(statusEntry('bm_george,bm_lewis', true, false)).toBe('🎤 ♂️🇬🇧 🔊 george+lewis')
+  expect(statusEntry('zf_xiaoxiao', true, true)).toBe('🎤 🔇 muted')
 })

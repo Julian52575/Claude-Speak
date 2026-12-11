@@ -18,7 +18,8 @@ let isSending = false
 let session = ''
 let client = ''
 let dataDir = ''
-let shownStatus: string | undefined
+// This plugin's entry at the end of the status line.
+let statusText = '🎤'
 // The rules that tell Claude what to mark for speaking, from ../prompts/voice.md.
 let voiceRules = ''
 
@@ -64,24 +65,38 @@ async function isMuted($: EngineInterface): Promise<boolean> {
   return ['on', '1', 'true', 'yes'].includes((await readText($, `${dataDir}/mute`)).trim().toLowerCase())
 }
 
+// Kokoro voice names start with a language letter and a gender letter: zf_xiaoxiao.
+const FLAGS: Record<string, string> = {
+  a: '🇺🇸', b: '🇬🇧', e: '🇪🇸', f: '🇫🇷', h: '🇮🇳', i: '🇮🇹', j: '🇯🇵', p: '🇧🇷', z: '🇨🇳',
+}
+const GENDERS: Record<string, string> = { f: '♀️', m: '♂️' }
+
+/** The status line entry: 🎤, then the voice's gender, flag and name, 🔊 while speaking. */
+export function statusEntry(voice: string | undefined, isSpeaking: boolean, isMuted: boolean): string {
+  if (isMuted) return '🎤 🔇 muted'
+  const parts = (voice ?? '').split(',').filter(part => part !== '')
+  const first = parts[0]
+  if (first === undefined) return '🎤'
+  // A blend shows its first voice's gender and language.
+  const badge = `${GENDERS[first[1] ?? ''] ?? ''}${FLAGS[first[0] ?? ''] ?? ''}`
+  const names = parts.map(part => part.replace(/^[a-z]{2}_/, '')).join('+')
+  return ['🎤', badge, isSpeaking ? '🔊' : '', names].filter(piece => piece !== '').join(' ')
+}
+
 async function refreshStatus($: EngineInterface): Promise<void> {
-  let text: string | undefined
-  if (await isMuted($)) {
-    text = '🔇 muted'
-  } else {
-    try {
-      const status = JSON.parse(await readText($, `${dataDir}/status.json`))
-      if (status.speaking === session) {
-        const voice = String(status.voices?.[session] ?? '')
-        text = `🔊 ${voice.replace(/^[a-z]{2}_/, '').replace(/,[a-z]{2}_/g, '+')}`
-      }
-    } catch {
-      text = undefined
-    }
+  let voice: string | undefined
+  let isSpeaking = false
+  try {
+    const status = JSON.parse(await readText($, `${dataDir}/status.json`))
+    voice = status.voices?.[session]
+    isSpeaking = status.speaking === session
+  } catch {
+    // No status file: the server is not running.
   }
-  if (text !== shownStatus) {
-    shownStatus = text
-    $.ui.status(text)
+  const text = statusEntry(voice, isSpeaking, await isMuted($))
+  if (text !== statusText) {
+    statusText = text
+    $.ui.invalidate('ui.render')
   }
 }
 
@@ -141,6 +156,10 @@ export const register: Register = on => {
     $.clock.every(STATUS_MS, () => void refreshStatus($))
     return result
   })
+
+  on('ui.render', { component: 'StatusLine' }, ($, e, next) =>
+    next({ ...e, props: { ...e.props, text: [e.props.text, statusText].filter(Boolean).join('  ') } }),
+  )
 
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
