@@ -1,0 +1,21 @@
+# How to say words the voice gets wrong: written<TAB>spoken, matched as whole words,
+# case-sensitive. Copied to ~/.claude/claude-speak/pronunciations.tsv on first run;
+# edit that copy.
+CLAUDE.md	Claude M D
+README.md	read me
+README	read me
+WSL	W S L
+CLI	C L I
+API	A P I
+URL	U R L
+JSON	Jason
+YAML	yammel
+TTS	T T S
+npm	N P M
+sudo	sue doo
+GitHub	Git Hub
+PowerShell	Power Shell
+macOS	mac O S
+stdin	standard in
+stdout	standard out
+stderr	standard error

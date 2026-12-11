@@ -1,0 +1,163 @@
+import type { EngineInterface, Register } from 'claude-code'
+
+// Speaks the parts of Claude's replies wrapped in a pair of 🎤 (or in
+// <speak>...</speak>), through the Kokoro server in ../server. Hooks only queue
+// requests; a timer started at session.start delivers them one at a time, so they
+// reach the server in order.
+
+const SPEAK = /🎤([\s\S]*?)🎤|<speak>([\s\S]*?)<\/speak>/gi
+const PUMP_MS = 200
+const STATUS_MS = 1000
+// Covers a server that has to start first (it loads its model in ~10 s).
+const SEND_TIMEOUT_MS = 180_000
+
+type Request = { args: string[]; stdin?: string }
+
+const outbox: Request[] = []
+let isSending = false
+let session = ''
+let client = ''
+let dataDir = ''
+let shownStatus: string | undefined
+
+/** The marked parts of a reply, in order, leaving out markers shown inside code. */
+export function spokenParts(text: string): string[] {
+  const visible = text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ')
+  return [...visible.matchAll(SPEAK)]
+    .map(m => (m[1] ?? m[2] ?? '').trim())
+    .filter(part => part !== '')
+}
+
+function queue(args: string[], stdin?: string): void {
+  outbox.push({ args, stdin })
+}
+
+async function pump($: EngineInterface): Promise<void> {
+  if (isSending || outbox.length === 0) return
+  isSending = true
+  try {
+    while (outbox.length > 0) {
+      const request = outbox.shift() as Request
+      await $.process
+        .run(['python3', client, ...request.args], {
+          stdin: request.stdin,
+          timeoutMs: SEND_TIMEOUT_MS,
+        })
+        .catch(() => undefined)
+    }
+  } finally {
+    isSending = false
+  }
+}
+
+async function readText($: EngineInterface, path: string): Promise<string> {
+  try {
+    return String(await $.fs.read(path))
+  } catch {
+    return ''
+  }
+}
+
+async function isMuted($: EngineInterface): Promise<boolean> {
+  return ['on', '1', 'true', 'yes'].includes((await readText($, `${dataDir}/mute`)).trim().toLowerCase())
+}
+
+async function refreshStatus($: EngineInterface): Promise<void> {
+  let text: string | undefined
+  if (await isMuted($)) {
+    text = '🔇 muted'
+  } else {
+    try {
+      const status = JSON.parse(await readText($, `${dataDir}/status.json`))
+      if (status.speaking === session) {
+        const voice = String(status.voices?.[session] ?? '')
+        text = `🔊 ${voice.replace(/^[a-z]{2}_/, '').replace(/,[a-z]{2}_/g, '+')}`
+      }
+    } catch {
+      text = undefined
+    }
+  }
+  if (text !== shownStatus) {
+    shownStatus = text
+    $.ui.status(text)
+  }
+}
+
+async function runCommand($: EngineInterface, args: string): Promise<string> {
+  const action = args.trim().toLowerCase()
+  if (action === 'mute' || action === 'unmute') {
+    await $.fs.write(`${dataDir}/mute`, action === 'mute' ? 'on\n' : 'off\n')
+    if (action === 'mute') queue(['stop'])
+    await refreshStatus($)
+    return action === 'mute' ? 'Claude-Speak muted.' : 'Claude-Speak unmuted.'
+  }
+  if (action === 'stop') {
+    queue(['stop'])
+    return 'Stopped speaking.'
+  }
+  if (action !== '' && action !== 'status') {
+    return 'Usage: /speak [status|mute|unmute|stop]'
+  }
+  const ran = await $.process.run(['python3', client, 'status'])
+  try {
+    const status = JSON.parse(ran.stdout)
+    const voice = status.voices?.[session]
+    return [
+      `Claude-Speak: ${status.muted ? 'muted' : 'on'}`,
+      `voice for this conversation: ${voice ?? 'assigned when it first speaks'}`,
+      `speaking now: ${status.speaking === session ? 'yes' : status.speaking ? 'another conversation' : 'no'}`,
+      status.envReady ? '' : 'The voice environment is still being built with Nix (first run).',
+    ]
+      .filter(line => line !== '')
+      .join('\n')
+  } catch {
+    return `Claude-Speak: could not read its status (${ran.stderr.trim() || 'no output'}).`
+  }
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    const result = await next(e)
+    const home = (await $.env.get('HOME')) ?? ''
+    dataDir = (await $.env.get('CLAUDE_SPEAK_HOME')) || `${home}/.claude/claude-speak`
+    client = `${$.plugin.root}/server/client.py`
+    const { transcriptPath } = await $.session.info()
+    session =
+      transcriptPath.split('/').pop()?.replace(/\.jsonl$/, '') ||
+      `session-${Math.random().toString(36).slice(2)}`
+
+    await $.command.register({
+      name: 'speak',
+      description: 'Claude-Speak: show status, or mute, unmute or stop the voice',
+      argumentHint: '[status|mute|unmute|stop]',
+      immediate: true,
+    })
+    // Build the env on first run and load the model now, not at the first reply.
+    queue(['warmup', '--background'])
+    $.clock.every(PUMP_MS, () => void pump($))
+    $.clock.every(STATUS_MS, () => void refreshStatus($))
+    return result
+  })
+
+  on('command.run', { command: 'speak' }, async ($, e) => ({ text: await runCommand($, e.args) }))
+
+  on('turn.step', async function* ($, e, next) {
+    const response = yield* next(e)
+    // A subagent's steps are its own work, not a reply to the person.
+    if (e.agentId === undefined) {
+      for (const part of spokenParts(response.answer)) queue(['say', session], part)
+    }
+    return response
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined && e.reason === 'answer') queue(['sound', session, 'done'])
+    return next(e)
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const ran = await next(e)
+    if (ran.deny === undefined && ran.isError === true) queue(['sound', session, 'error'])
+    return ran
+  }).catch(($, e, next) => next(e))
+}

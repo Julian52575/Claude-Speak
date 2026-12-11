@@ -1,0 +1,329 @@
+"""Claude-Speak TTS server: Kokoro voices played through Windows audio (WSL).
+
+Keeps the model loaded so speech starts quickly. Clients send one JSON object per
+connection on a Unix socket:
+  {"type": "say", "session": id, "text": text}    speak text
+  {"type": "sound", "session": id, "kind": kind}  play the configured done/error sound
+  {"type": "stop"}                                silence everything
+While anything is queued or playing, requests from that conversation are queued
+and requests from any other conversation are ignored. Each conversation gets its
+own voice from the CLAUDE_SPEAK_VOICES pool.
+"""
+import fcntl
+import json
+import os
+import queue
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import warnings
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common  # noqa: E402
+import text as speech_text  # noqa: E402
+
+os.makedirs(common.DATA_DIR, exist_ok=True)
+# Held for the server's lifetime, taken before the slow model load: a second
+# copy started meanwhile exits here instead of competing for the socket.
+_lock_file = open(os.path.join(common.DATA_DIR, "server.lock"), "w")
+try:
+    fcntl.flock(_lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(0)
+# Turn SIGTERM into SystemExit so the socket cleanup in main() runs.
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+warnings.filterwarnings("ignore")
+
+import numpy as np  # noqa: E402
+import soundfile as sf  # noqa: E402
+from kokoro import KPipeline  # noqa: E402
+
+SAMPLE_RATE = 24000
+WAV_MAX_AGE = 10 * 60
+LOG_KEEP_LINES = 500
+# Sentences are synthesized one at a time so the first is heard sooner.
+SENTENCE_SPLIT = r"(?<=[.!?])\s+"
+POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+# One long-lived PowerShell plays WAV paths fed on stdin, avoiding per-clip startup
+# lag, and reports each finished clip so the server knows when playback really ends.
+PLAYER_SCRIPT = (
+    "while(($l=[Console]::In.ReadLine()) -ne $null)"
+    "{ (New-Object Media.SoundPlayer $l).PlaySync();"
+    " [Console]::Out.WriteLine('done'); [Console]::Out.Flush() }"
+)
+
+pipelines = {}
+wav_dir = tempfile.mkdtemp(prefix="claude-speak-")
+lock = threading.Lock()
+played = threading.Condition(lock)
+generation = 0
+player = None
+jobs = queue.Queue()
+pending = 0
+# Conversation whose speech is queued or playing.
+speaker = None
+# Clips sent to the player that have not finished playing yet.
+clips_playing = 0
+# When the player last finished a clip.
+last_clip_end = 0.0
+# session -> {"voice": name, "last": time}
+sessions = {}
+config = common.load_config()
+
+
+def log(msg):
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
+def wslpath(path):
+    return subprocess.check_output(["wslpath", "-w", path], text=True).strip()
+
+
+def write_status():
+    status = {
+        "speaking": speaker if is_busy() else None,
+        "voices": {s: v["voice"] for s, v in sessions.items()},
+    }
+    tmp = common.STATUS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(status, f)
+    os.replace(tmp, common.STATUS_FILE)
+
+
+def restart_player():
+    global player, clips_playing
+    if player and player.poll() is None:
+        player.kill()
+    player = subprocess.Popen(
+        [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", PLAYER_SCRIPT],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True,
+    )
+    clips_playing = 0
+    threading.Thread(target=watch_player, args=(player,), daemon=True).start()
+
+
+def watch_player(proc):
+    global clips_playing, last_clip_end
+    for _ in proc.stdout:
+        with played:
+            if proc is player:
+                clips_playing = max(0, clips_playing - 1)
+                last_clip_end = time.time()
+                played.notify_all()
+                if not is_busy():
+                    write_status()
+    with played:
+        # A dead player plays nothing more.
+        if proc is player:
+            clips_playing = 0
+            played.notify_all()
+
+
+def voice_for(session):
+    """The conversation's voice: kept while it talks, else the first free one."""
+    now = time.time()
+    idle = common.number(config, "CLAUDE_SPEAK_IDLE_MINUTES") * 60
+    if session in sessions:
+        sessions[session]["last"] = now
+        return sessions[session]["voice"]
+    pool = config["CLAUDE_SPEAK_VOICES"].split() or common.DEFAULTS["CLAUDE_SPEAK_VOICES"].split()
+    taken = {v["voice"] for s, v in sessions.items() if now - v["last"] < idle}
+    free = [v for v in pool if v not in taken]
+    if free:
+        voice = free[0]
+    else:
+        # Every voice is in use: share the one whose conversation spoke least recently.
+        voice = min(sessions.values(), key=lambda v: v["last"])["voice"]
+    for s in [s for s, v in sessions.items() if v["voice"] == voice]:
+        del sessions[s]
+    sessions[session] = {"voice": voice, "last": now}
+    log(f"voice {voice} for {str(session)[:8]}")
+    return voice
+
+
+def get_pipeline(lang):
+    if lang not in pipelines:
+        pipelines[lang] = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M")
+    return pipelines[lang]
+
+
+def lang_for(voice):
+    # Replies are English: voices of other languages read English phonemes with
+    # their own accent; "b" (British English) keeps its own.
+    return "b" if voice[0] == "b" else "a"
+
+
+def is_busy():
+    return pending > 0 or clips_playing > 0
+
+
+def wait_turn(gen, pause):
+    """Hold the next message until the previous one ended plus `pause` seconds.
+    Called with `played` held."""
+    while gen == generation and (clips_playing > 0 or time.time() < last_clip_end + pause):
+        remaining = last_clip_end + pause - time.time()
+        played.wait(None if clips_playing > 0 else max(remaining, 0.01))
+
+
+def play(path, gen, pause):
+    global clips_playing
+    win_path = wslpath(path)
+    with played:
+        if pause is not None:
+            wait_turn(gen, pause)
+        if gen != generation:
+            return False
+        player.stdin.write(win_path + "\n")
+        player.stdin.flush()
+        clips_playing += 1
+    return True
+
+
+def speak(text, voice, gen):
+    pipeline = get_pipeline(lang_for(voice))
+    speed = common.number(config, "CLAUDE_SPEAK_SPEED")
+    pause = common.number(config, "CLAUDE_SPEAK_PAUSE")
+    chunks = pipeline(text, voice=voice, speed=speed, split_pattern=SENTENCE_SPLIT)
+    for i, (_, _, audio) in enumerate(chunks):
+        if gen != generation:
+            return
+        audio = np.asarray(audio)
+        path = os.path.join(wav_dir, f"{time.time_ns()}-{i}.wav")
+        sf.write(path, audio, SAMPLE_RATE)
+        # Only the first sentence waits for the pause; the rest of the message flows on.
+        if not play(path, gen, pause if i == 0 else None):
+            return
+        log(f"queued sentence {i} ({len(audio) / SAMPLE_RATE:.1f}s) voice={voice}")
+
+
+def play_sound(kind, gen):
+    path = config.get(f"CLAUDE_SPEAK_{kind.upper()}_SOUND", "")
+    path = os.path.expanduser(path)
+    if not path or not os.path.isfile(path):
+        return
+    if play(path, gen, 0.0):
+        log(f"queued {kind} sound")
+
+
+def remove_old_wavs():
+    cutoff = time.time() - WAV_MAX_AGE
+    for name in os.listdir(wav_dir):
+        path = os.path.join(wav_dir, name)
+        if os.path.getmtime(path) < cutoff:
+            os.unlink(path)
+
+
+def worker():
+    global pending
+    while True:
+        job, gen = jobs.get()
+        try:
+            if job["type"] == "say":
+                speak(job["text"], job["voice"], gen)
+            else:
+                play_sound(job["kind"], gen)
+        except Exception as e:
+            log(f"job failed: {e!r}")
+        finally:
+            with lock:
+                pending -= 1
+                write_status()
+
+
+def trim_logs():
+    """Keep the logs from growing without bound."""
+    for path in (common.SERVER_LOG, common.CLIENT_LOG, common.BUILD_LOG):
+        try:
+            with open(path, "r+", encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()
+                if len(lines) > LOG_KEEP_LINES:
+                    # Rewrite in place: this process appends to server.log via its stdout.
+                    f.seek(0)
+                    f.writelines(lines[-LOG_KEEP_LINES:])
+                    f.truncate()
+        except OSError:
+            pass
+
+
+def handle(request):
+    """Decide on one request; called with `lock` held."""
+    global generation, pending, speaker, config
+    kind = request.get("type")
+    if kind == "stop":
+        generation += 1
+        if player and player.poll() is None:
+            player.kill()
+        played.notify_all()
+        log("stopped")
+        return
+    if kind not in ("say", "sound"):
+        return
+    session = request.get("session")
+    if is_busy() and session != speaker:
+        log(f"ignored {str(session)[:8]}: busy with {str(speaker)[:8]}")
+        return
+    config = common.load_config()
+    job = dict(request)
+    if kind == "say":
+        pronunciations = speech_text.load_pronunciations(common.PRONUNCIATIONS_FILE)
+        job["text"] = speech_text.to_speech(request.get("text", ""), pronunciations)
+        if not job["text"]:
+            return
+        job["voice"] = voice_for(session)
+        log(f"accepted {str(session)[:8]}: {job['text'][:50]!r}")
+    speaker = session
+    pending += 1
+    if not player or player.poll() is not None:
+        restart_player()
+    remove_old_wavs()
+    jobs.put((job, generation))
+    write_status()
+
+
+def main():
+    trim_logs()
+    get_pipeline(lang_for(config["CLAUDE_SPEAK_VOICES"].split()[0]))
+    if os.path.exists(common.SOCK):
+        os.unlink(common.SOCK)
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(common.SOCK)
+    srv.listen()
+    srv.settimeout(60)
+    threading.Thread(target=worker, daemon=True).start()
+    last_used = time.monotonic()
+    log("ready")
+    try:
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except socket.timeout:
+                idle = common.number(common.load_config(), "CLAUDE_SPEAK_IDLE_MINUTES") * 60
+                if not is_busy() and time.monotonic() - last_used > idle:
+                    break
+                continue
+            with conn:
+                data = b"".join(iter(lambda: conn.recv(65536), b""))
+            last_used = time.monotonic()
+            try:
+                request = json.loads(data)
+            except ValueError:
+                continue
+            with lock:
+                handle(request)
+    finally:
+        if os.path.exists(common.SOCK):
+            os.unlink(common.SOCK)
+        if os.path.exists(common.STATUS_FILE):
+            os.unlink(common.STATUS_FILE)
+        if player:
+            player.kill()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,16 @@
+{
+  "name": "claude-speak",
+  "owner": {
+    "name": "Julian52575"
+  },
+  "metadata": {
+    "description": "Claude-Speak: Claude Code reads its replies aloud with Kokoro TTS."
+  },
+  "plugins": [
+    {
+      "name": "kokoro-speak",
+      "source": "./",
+      "description": "Claude reads its replies aloud with Kokoro TTS: only the parts it wraps in <speak> tags."
+    }
+  ]
+}

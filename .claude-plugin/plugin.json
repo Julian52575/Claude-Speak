@@ -1,0 +1,17 @@
+{
+  "name": "kokoro-speak",
+  "version": "0.1.0",
+  "description": "Claude reads its replies aloud with Kokoro TTS: only the parts it wraps in <speak> tags.",
+  "author": {
+    "name": "Julian52575"
+  },
+  "repository": "https://github.com/Julian52575/Claude-Speak",
+  "license": "MIT",
+  "keywords": [
+    "tts",
+    "voice",
+    "kokoro",
+    "speech",
+    "accessibility"
+  ]
+}
