@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -107,6 +108,49 @@ def start_server():
         )
 
 
+def is_speak_server(script):
+    """Whether `script` is a Claude-Speak server.py, of this copy or another."""
+    folder = os.path.dirname(script)
+    return (os.path.basename(script) == "server.py"
+            and all(os.path.exists(os.path.join(folder, f)) for f in ("client.py", "text.py")))
+
+
+def stale_servers():
+    """Pids of servers for this data folder run from another copy of the code: an
+    older plugin version still running after an update."""
+    ours = os.path.realpath(os.path.join(common.ROOT, "server", "server.py"))
+    pids = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = [a.decode(errors="replace") for a in f.read().split(b"\0")]
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                environ = dict(e.decode(errors="replace").partition("=")[::2] for e in f.read().split(b"\0") if e)
+        except OSError:
+            continue
+        script = os.path.realpath(args[1]) if len(args) > 1 and args[1] else ""
+        home = environ.get("CLAUDE_SPEAK_HOME") or os.path.join(environ.get("HOME", ""), ".claude", "claude-speak")
+        if script and script != ours and is_speak_server(script) and \
+                os.path.realpath(home) == os.path.realpath(common.DATA_DIR):
+            pids.append(int(pid))
+    return pids
+
+
+def retire_stale_servers():
+    """Stop an outdated server so the next request starts this copy's."""
+    pids = stale_servers()
+    for pid in pids:
+        log(f"stopping outdated server {pid}")
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    # Wait for them to exit: until then they hold the lock a new server needs.
+    deadline = time.monotonic() + 10
+    while any(os.path.exists(f"/proc/{pid}") for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+
 def try_send(request):
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
@@ -122,6 +166,7 @@ def send(request):
     while the server starts the earliest request still reaches it first."""
     with open(os.path.join(common.DATA_DIR, "send.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        retire_stale_servers()
         if try_send(request):
             return
         if not env_is_current():
@@ -132,11 +177,17 @@ def send(request):
             log(f"dropped {request.get('type')}: server env not built yet")
             return
         start_server()
-        deadline = time.monotonic() + SERVER_START_WAIT
+        started = time.monotonic()
+        deadline = started + SERVER_START_WAIT
         while time.monotonic() < deadline:
             time.sleep(0.5)
             if try_send(request):
                 return
+            # A server that found the lock still held has exited: start another.
+            # The lock keeps it to one, so a spare start is harmless.
+            if time.monotonic() - started > 5:
+                start_server()
+                started = time.monotonic()
         log(f"dropped {request.get('type')}: server did not start, see {common.SERVER_LOG}")
 
 
@@ -149,6 +200,7 @@ def detach(args):
 
 
 def warmup():
+    retire_stale_servers()
     build_env()
     if env_ready() and not try_send({"type": "ping"}):
         start_server()
