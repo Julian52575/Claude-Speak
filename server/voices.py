@@ -274,7 +274,7 @@ def describe(main, tiers, catalog):
         lines.append(f"{source.id}  ({source.repo})")
         for lang, (code, _) in LANGUAGES.items():
             for gender, sign in GENDER_SIGNS.items():
-                names = [n[3:] + ("*" if (source.id, n) in in_main else "")
+                names = [n + ("*" if (source.id, n) in in_main else "")
                          for n in source.voices if n[:1] == lang and n[1:2] == gender]
                 if names:
                     lines += textwrap.wrap(", ".join(names), 88, initial_indent=f"  {code:<6}{sign} ",

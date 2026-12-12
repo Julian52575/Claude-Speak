@@ -151,6 +151,14 @@ class MainVoiceTest(unittest.TestCase):
         self.assertEqual(common.voice_tiers(config, CATALOG)[0], [main])
 
 
+class DescribeTest(unittest.TestCase):
+    def test_voices_are_listed_by_the_name_the_command_accepts(self):
+        text = voices.describe("zf_xiaoxiao", voices.tiers_for("zf_xiaoxiao", CATALOG), CATALOG)
+        self.assertIn("zf_xiaoxiao*", text)
+        self.assertIn("zf_001", text)
+        self.assertNotIn(" 001,", text)
+
+
 class LanguageTest(unittest.TestCase):
     def test_codes_aliases_and_letters_are_accepted(self):
         self.assertEqual(voices.language_letter("fr"), "f")
