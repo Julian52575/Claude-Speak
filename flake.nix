@@ -30,6 +30,18 @@
             hash = "sha256-wnbPxLPJ51ghSEHeWXUC6xeN5QuNomM+00VWT5BwXw4=";
           };
         };
+        # Kokoro v1.1's Chinese phonemizer (misaki ZHFrontend) imports it.
+        pypinyin-dict = ps.buildPythonPackage rec {
+          pname = "pypinyin_dict";
+          version = "0.9.0";
+          pyproject = true;
+          build-system = [ ps.setuptools ];
+          dependencies = [ ps.pypinyin ];
+          src = ps.fetchPypi {
+            inherit pname version;
+            hash = "sha256-jEkTlrqhVnMR8ux1nLwVRjjzvO/ccR005T43PjpCn6U=";
+          };
+        };
         mojimoji = ps.buildPythonPackage rec {
           pname = "mojimoji";
           version = "0.0.13";
@@ -51,6 +63,7 @@
         ps.pypinyin
         ps.ordered-set
         extra.cn2an
+        extra.pypinyin-dict
         # Japanese (lang j): cutlet with fugashi and the small UniDic.
         ps.pyopenjtalk
         ps.fugashi
