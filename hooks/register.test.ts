@@ -12,6 +12,11 @@ test('markers shown inside code are not spoken', async () => {
   expect(spokenParts(reply)).toEqual(['Yes.'])
 })
 
+test('a quoted marker is named, not used, so the pairs around it hold', async () => {
+  const reply = "🎤 First. 🎤 Each '🎤' pair, or “🎤”, is one message. 🎤 Second. 🎤"
+  expect(spokenParts(reply)).toEqual(['First.', 'Second.'])
+})
+
 test('a reply with no markers stays silent', async () => {
   expect(spokenParts('Nothing to say out loud here.')).toEqual([])
 })

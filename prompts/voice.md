@@ -27,5 +27,8 @@ flow on. Text outside the markers is shown but not spoken.
   keep each spoken part brief.
 - Never use the 🎤 markers in code, files, commits or PR text, and never inside
   backticks unless you mean to show the marker itself.
+- To name the marker in a reply, write it in quotes, as '🎤', or in backticks:
+  a bare 🎤 always opens or closes a spoken part, and one too many shifts every
+  pair after it.
 - The user's own instructions about speaking (for example "speak the entire
   reply") take precedence over these rules.

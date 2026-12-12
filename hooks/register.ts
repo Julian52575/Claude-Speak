@@ -6,6 +6,8 @@ import type { EngineInterface, Register } from 'claude-code'
 // reach the server in order.
 
 const SPEAK = /🎤([\s\S]*?)🎤|<speak>([\s\S]*?)<\/speak>/gi
+// A marker written in quotes ('🎤', "🎤", ‘🎤’, “🎤”, «🎤») names the marker: it is not one.
+const QUOTED_MARKER = /(['"‘“«])🎤\uFE0F?(['"’”»])/g
 const USAGE = '[status|mute|unmute|stop|voice [name]|volume [1-100]|language [code]]'
 const PUMP_MS = 200
 const STATUS_MS = 1000
@@ -31,9 +33,12 @@ let refusal: string | undefined
 let currentTurn: string | undefined
 let silencedTurn: string | undefined
 
-/** The marked parts of a reply, in order, leaving out markers shown inside code. */
+/** The marked parts of a reply, in order, leaving out markers shown inside code or quotes. */
 export function spokenParts(text: string): string[] {
-  const visible = text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ')
+  const visible = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(QUOTED_MARKER, '$1$2')
   return [...visible.matchAll(SPEAK)]
     .map(m => (m[1] ?? m[2] ?? '').trim())
     .filter(part => part !== '')
