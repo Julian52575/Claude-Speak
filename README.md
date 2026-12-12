@@ -25,6 +25,11 @@ I'll check the test suite first.        <- shown, not spoken
   gender and same language, same gender in English, other gender in English.
   When every voice is in use, a new conversation stays silent and Claude is
   warned in it.
+- **Blends and more voices.** Mix voices with weights
+  (`/speak voice af_heart:0.7,af_bella:0.3`). Voices come from several Kokoro
+  models: the 54 of `hexgrad/Kokoro-82M`, the 103 of
+  `hexgrad/Kokoro-82M-v1.1-zh` (100 Chinese speakers), and any you add (see
+  [Voice sources](#voice-sources)).
 - **No talking over each other.** Messages from one conversation are queued and
   played in order with a short pause between them; while one conversation
   speaks, others are not spoken.
@@ -50,8 +55,8 @@ I'll check the test suite first.        <- shown, not spoken
   pinned Python environment for Kokoro (PyTorch included, about 2 GB on first
   build, mostly from the binary cache).
 - `python3` (3.9 or newer) on the `PATH`, for the small client the plugin calls.
-- About 1.5 GB of free RAM while the voice server runs. It exits after 30 idle
-  minutes.
+- About 1.5 GB of free RAM while the voice server runs, and about 0.5 GB more
+  for each further voice source in use. It exits after 30 idle minutes.
 
 ## Install
 
@@ -79,8 +84,9 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak mute` | Stop speaking and stay silent, in every conversation |
 | `/speak unmute` | Speak again |
 | `/speak stop` | Stop what is playing now and the rest of the current reply |
-| `/speak voice` | List the voices, by language and gender |
+| `/speak voice` | List the voices, by source, language and gender |
 | `/speak voice <name>` | Make `<name>` the main voice, e.g. `/speak voice af_bella` |
+| `/speak voice <a:w,b:w>` | Make a weighted blend the main voice, e.g. `/speak voice af_heart:0.7,af_bella:0.3` |
 | `/speak speed` | Show the speaking speed |
 | `/speak speed <0.5-2>` | Set the speaking speed, 1 is normal, e.g. `/speak speed 1.2` |
 | `/speak volume` | Show the volume |
@@ -94,11 +100,11 @@ Claude also accepts `<speak>...</speak>` as the marker.
 
 Settings live in `~/.claude/claude-speak/.env`, created from
 [`.env.example`](.env.example) on first run, and are read on every message: no
-restart needed.
+restart needed. Set `CLAUDE_SPEAK_HOME` to keep the data folder elsewhere.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `CLAUDE_SPEAK_VOICE` | `zf_xiaoxiao` | Main voice (set with `/speak voice`): the first conversation gets it, the next ones a random voice of its language (same gender first), then of English. Blends with commas (`af_heart,af_bella`) |
+| `CLAUDE_SPEAK_VOICE` | `zf_xiaoxiao` | Main voice (set with `/speak voice`): the first conversation gets it, the next ones a random voice of its source and language (same gender first), then of its source in English. Blends with commas, optionally weighted (`af_heart:0.7,af_bella:0.3`) |
 | `CLAUDE_SPEAK_VOICES` | empty | Optional explicit pool, space-separated, used instead: its first voice is the main one, the others are picked at random |
 | `CLAUDE_SPEAK_PLAYER` | `auto` | `paplay`, `windows` (WSL only), or `auto`: paplay when a sound server is reachable, else Windows audio on WSL |
 | `CLAUDE_SPEAK_LATENCY_MS` | `1000` | paplay's buffer: smaller shortens the gaps between sentences, too small crackles |
@@ -114,15 +120,61 @@ restart needed.
 | `CLAUDE_SPEAK_IDLE_MINUTES` | `30` | Minutes before the idle server exits |
 
 Voices are listed in Kokoro's
-[`VOICES.md`](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md).
+[`VOICES.md`](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md)
+and in the [v1.1-zh model card](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh).
 The reply language and the voice are separate: with `/speak language fr` a
 Chinese voice such as `zf_xiaoxiao` reads French replies with French phonetics,
 in its own accent. With `auto`, replies are read as English.
 
+### Voice specs and blends
+
+A voice spec is one voice or a blend, as parts joined with commas, each
+`[source/]name[:weight]`:
+
+- `af_bella`: one voice.
+- `af_heart,af_bella`: an even blend.
+- `af_heart:0.7,af_bella:0.3`: a weighted blend. Weights are any positive
+  numbers, scaled to add up to 1 (`af_heart:7,af_bella:3` is the same).
+- `v1.1-zh/zf_001`: a voice named with its source. A bare name belongs to the
+  first source that has it, so the prefix is needed only for names that
+  several sources share.
+
+A blend takes voices of one source only: each source is a separate model, and
+its voices do not fit the others. Conversations after the first take voices
+from the main voice's source, so only one model stays loaded.
+
+### Voice sources
+
+Built-in sources are in [`server/sources.json`](server/sources.json): `v1.0`
+(`hexgrad/Kokoro-82M`) and `v1.1-zh` (`hexgrad/Kokoro-82M-v1.1-zh`). To add a
+Kokoro model repository on Hugging Face, list it in
+`~/.claude/claude-speak/sources.json` in the same format; a source with a
+built-in id replaces it:
+
+```json
+[
+  {
+    "id": "my-model",
+    "repo": "someone/Kokoro-82M-custom",
+    "model": "kokoro-custom.pth",
+    "voices": ["af_custom", "am_custom"],
+    "slow_long_sentences": {"from": 83, "to": 183, "factor": 0.8}
+  }
+]
+```
+
+The repository must hold `config.json`, the `model` file and `voices/<name>.pt`
+for each voice. Voice names start with a language letter and a gender letter
+(`af_`, `zm_`), which decide the reply language and the voices offered to the
+next conversations. `slow_long_sentences` is optional: for models that rush long
+sentences, the speed falls linearly to `factor` between `from` and `to`
+phonemes, as `hexgrad/Kokoro-82M-v1.1-zh` recommends. A broken file is ignored,
+and `/speak voice` says why.
+
+### Pronunciations
+
 Pronunciations are in `~/.claude/claude-speak/pronunciations.tsv`: one
 `written<TAB>spoken` pair per line, matched as whole words.
-
-Set `CLAUDE_SPEAK_HOME` to keep the data folder elsewhere.
 
 ## How it works
 
@@ -139,7 +191,8 @@ Claude Code ── plugin (hooks/register.ts) ── server/client.py ── Uni
   delivers queued messages one at a time.
 - `server/client.py` (system `python3`, standard library only) builds the Nix
   environment on first use, starts the server, and delivers one request.
-- `server/server.py` keeps Kokoro loaded, assigns voices (answering a refusal
+- `server/voices.py` reads the voice sources and parses voice specs;
+  `server/server.py` loads one Kokoro model per source in use, assigns voices (answering a refusal
   that the plugin turns into a warning when none is free), generates speech
   sentence by sentence and plays it in order (`server/players.py`: `paplay`,
   or a single long-lived PowerShell player on WSL).

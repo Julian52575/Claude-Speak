@@ -29,6 +29,12 @@ test('the status entry shows gender, language and name, and 🔊 while speaking'
   expect(statusEntry('zf_xiaoxiao', true, true)).toBe('🎤 🔇 muted')
 })
 
+test('a weighted blend shows each share, and a source prefix is left out', async () => {
+  expect(statusEntry('af_heart:0.7,af_bella:0.3', false, false)).toBe('🎤 ♀️ EN-US heart 70%+bella 30%')
+  expect(statusEntry('v1.1-zh/zf_001', false, false)).toBe('🎤 ♀️ ZH 001')
+  expect(statusEntry('zm_010:0.25,zm_009:0.75', true, false)).toBe('🎤 ♂️ ZH 🔊 010 25%+009 75%')
+})
+
 test('a refused conversation shows that no voice is free until it gets one', async () => {
   expect(statusEntry(undefined, false, false, true)).toBe('🎤 ⚠️ no free voice')
   expect(statusEntry('zf_xiaobei', false, false, true)).toBe('🎤 ♀️ ZH xiaobei')

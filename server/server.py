@@ -10,6 +10,7 @@ connection on a Unix socket, then read one JSON object back:
 While anything is queued or playing, requests from that conversation are queued
 and requests from any other conversation are ignored. Each conversation gets its
 own voice: the main voice first, then a random free one (common.voice_tiers).
+Each voice source (voices.Catalog) has its own model, loaded when first used.
 """
 import fcntl
 import json
@@ -50,7 +51,8 @@ os.environ["OMP_NUM_THREADS"] = os.environ["MKL_NUM_THREADS"] = str(THREADS)
 import numpy as np  # noqa: E402
 import soundfile as sf  # noqa: E402
 import torch  # noqa: E402
-from kokoro import KPipeline  # noqa: E402
+from huggingface_hub import hf_hub_download  # noqa: E402
+from kokoro import KModel, KPipeline  # noqa: E402
 
 torch.set_num_threads(THREADS)
 
@@ -69,7 +71,11 @@ COMMA_MARKS = (",", ";", ":")
 # close to the mark, so it does not cut into a word.
 COMMA_SEARCH = 0.1
 
+# source id -> KModel; (source id, language letter) -> KPipeline
+models = {}
 pipelines = {}
+# (source id, voice spec) -> the voice tensor, blends weighted
+packs = {}
 wav_dir = tempfile.mkdtemp(prefix="claude-speak-")
 lock = threading.Lock()
 played = threading.Condition(lock)
@@ -90,6 +96,7 @@ sessions = {}
 # The tiers the assignments in `sessions` were made from.
 sessions_tiers = None
 config = common.load_config()
+catalog = common.catalog()
 
 
 def log(msg):
@@ -163,12 +170,40 @@ def voice_for(session):
     return voice
 
 
-def get_pipeline(lang):
-    if lang not in pipelines:
-        # One model serves every language: each would otherwise load its own copy.
-        model = next(iter(pipelines.values())).model if pipelines else True
-        pipelines[lang] = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M", model=model)
-    return pipelines[lang]
+def get_model(source):
+    if source.id not in models:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        weights = hf_hub_download(repo_id=source.repo, filename=source.model)
+        models[source.id] = KModel(repo_id=source.repo, model=weights).to(device).eval()
+        log(f"loaded model {source.repo}")
+    return models[source.id]
+
+
+def get_pipeline(source, lang):
+    """The pipeline for a source's model in a language; one model serves every
+    language of its source, as each would otherwise load its own copy."""
+    key = (source.id, lang)
+    if key not in pipelines:
+        en_callable = None
+        if lang == "z":
+            # Kokoro v1.1's Chinese phonemizer drops English words unless given this.
+            english = KPipeline(lang_code="a", repo_id=source.repo, model=False)
+            en_callable = lambda text: next(english(text)).phonemes  # noqa: E731
+        pipelines[key] = KPipeline(lang_code=lang, repo_id=source.repo, model=get_model(source),
+                                   en_callable=en_callable)
+    return pipelines[key]
+
+
+def voice_pack(spec):
+    """The source of a voice spec and its voice tensor: a blend is the weighted mean."""
+    parts = catalog.parse(spec)
+    source = catalog.sources[parts[0].source]
+    key = (source.id, spec)
+    if key not in packs:
+        loaded = [torch.load(hf_hub_download(repo_id=source.repo, filename=f"voices/{p.name}.pt"),
+                             weights_only=True) for p in parts]
+        packs[key] = sum(w * pack for w, pack in zip(voices.normalized(parts), loaded))
+    return source, packs[key]
 
 
 def lang_for(voice):
@@ -254,12 +289,14 @@ def speak(text, voice, gen):
     # A job queued before a stop must not spend time synthesizing.
     if gen != generation:
         return
-    pipeline = get_pipeline(lang_for(voice))
-    speed = common.speed(config)
+    source, pack = voice_pack(voice)
+    pipeline = get_pipeline(source, lang_for(voice))
+    base_speed = common.speed(config)
     pause = common.number(config, "CLAUDE_SPEAK_PAUSE")
     comma_pause = common.number(config, "CLAUDE_SPEAK_COMMA_PAUSE")
     sentence_pause = common.number(config, "CLAUDE_SPEAK_SENTENCE_PAUSE")
-    chunks = pipeline(text, voice=voice, speed=speed, split_pattern=SENTENCE_SPLIT)
+    chunks = pipeline(text, voice=pack, split_pattern=SENTENCE_SPLIT,
+                      speed=lambda phonemes: base_speed * source.speed_factor(phonemes))
     for i, result in enumerate(chunks):
         if gen != generation:
             return
@@ -324,7 +361,7 @@ def trim_logs():
 
 def handle(request):
     """Decide on one request and return the reply; called with `lock` held."""
-    global generation, pending, speaker, config, sessions_tiers
+    global generation, pending, speaker, config, catalog, sessions_tiers
     kind = request.get("type")
     if kind == "stop":
         generation += 1
@@ -340,7 +377,8 @@ def handle(request):
         log(f"ignored {str(session)[:8]}: busy with {str(speaker)[:8]}")
         return {}
     config = common.load_config()
-    tiers = common.voice_tiers(config)
+    catalog = common.catalog()
+    tiers = common.voice_tiers(config, catalog)
     if tiers != sessions_tiers:
         # A new main voice applies at once: the next conversation to speak gets it.
         sessions.clear()
@@ -375,7 +413,11 @@ def handle(request):
 
 def main():
     trim_logs()
-    get_pipeline(lang_for(common.voice_tiers(config)[0][0]))
+    try:
+        main_voice = common.voice_tiers(config, catalog)[0][0]
+        get_pipeline(voice_pack(main_voice)[0], lang_for(main_voice))
+    except Exception as e:
+        log(f"could not preload the main voice: {e!r}")
     if os.path.exists(common.SOCK):
         os.unlink(common.SOCK)
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

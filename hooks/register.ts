@@ -130,6 +130,13 @@ const LANGUAGES: Record<string, string> = {
 }
 const GENDERS: Record<string, string> = { f: '♀️', m: '♂️' }
 
+/** A blend part as the status line shows it: `v1.1-zh/zf_001:0.25` is `001 25%`. */
+function partLabel(part: string): string {
+  const [ref = '', weight] = part.split(':')
+  const name = (ref.split('/').pop() ?? '').replace(/^[a-z]{2}_/, '')
+  return weight === undefined ? name : `${name} ${Math.round(Number(weight) * 100)}%`
+}
+
 /** The status line entry: 🎤, then the voice's gender, language and name, 🔊 while speaking. */
 export function statusEntry(
   voice: string | undefined,
@@ -140,12 +147,12 @@ export function statusEntry(
   if (isMuted) return '🎤 🔇 muted'
   if (isRefused && voice === undefined) return '🎤 ⚠️ no free voice'
   const parts = (voice ?? '').split(',').filter(part => part !== '')
-  const first = parts[0]
-  if (first === undefined) return '🎤'
+  if (parts[0] === undefined) return '🎤'
+  const first = parts[0].split(':')[0]?.split('/').pop() ?? ''
   // A blend shows its first voice's gender and language.
   const gender = GENDERS[first[1] ?? ''] ?? ''
   const language = LANGUAGES[first[0] ?? ''] ?? ''
-  const names = parts.map(part => part.replace(/^[a-z]{2}_/, '')).join('+')
+  const names = parts.map(partLabel).join('+')
   return ['🎤', gender, language, isSpeaking ? '🔊' : '', names].filter(piece => piece !== '').join(' ')
 }
 

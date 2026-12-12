@@ -7,7 +7,7 @@ Usage:
   client.py stop               silence everything
   client.py warmup             build the env and start the server in the background
   client.py status             print the server status and mute state as JSON
-  client.py voice [NAME]       list the voices, or make NAME the main voice
+  client.py voice [SPEC]       list the voices, or make SPEC (a voice or blend) the main voice
   client.py speed [X]          show the speaking speed, or set it to X (common.SPEED_RANGE)
   client.py volume [N]         show the volume, or set it to N (1 to 100)
   client.py language [CODE]    list the languages, or set the reply language
@@ -239,22 +239,25 @@ def status():
 
 
 def voice(args):
-    """List the voices, or save NAME as the main voice in the user's .env."""
+    """List the voices, or save SPEC as the main voice in the user's .env."""
+    known = common.catalog()
     if not args:
         config = common.load_config()
-        print(voices.describe(config["CLAUDE_SPEAK_VOICE"], common.voice_tiers(config)))
+        main, problem = common.main_voice(config, known)
+        text = voices.describe(main, common.voice_tiers(config, known), known)
+        print(f"Warning: {problem}; using {main}.\n{text}" if problem else text)
         return
-    name = "".join(args).strip().lower()
-    unknown = voices.unknown_parts(name)
-    if unknown:
-        sys.exit(f"Unknown voice: {', '.join(unknown)}. Run /speak voice to list them.")
+    try:
+        name = known.normalize("".join(args).strip().lower())
+    except ValueError as e:
+        sys.exit(f"Invalid voice: {e}. Run /speak voice to list them.")
     common.set_env_values(common.ENV_FILES[0], {"CLAUDE_SPEAK_VOICE": name},
                           disable=("CLAUDE_SPEAK_VOICES",))
     config = common.load_config()
     if config["CLAUDE_SPEAK_VOICE"] != name:
         sys.exit(f"Saved {name}, but CLAUDE_SPEAK_VOICE={config['CLAUDE_SPEAK_VOICE']} "
                  "from the environment or the repository's .env overrides it.")
-    tiers = common.voice_tiers(config)
+    tiers = common.voice_tiers(config, known)
     print("\n".join([f"Main voice: {name}. The next conversation to speak gets it; each other",
                      "one a random free voice from the first of these groups that has one:",
                      *voices.describe_tiers(tiers)]))

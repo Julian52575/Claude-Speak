@@ -11,6 +11,8 @@ ENV_FILES = (os.path.join(DATA_DIR, ".env"), os.path.join(ROOT, ".env"))
 MUTE_FILE = os.path.join(DATA_DIR, "mute")
 STATUS_FILE = os.path.join(DATA_DIR, "status.json")
 PRONUNCIATIONS_FILE = os.path.join(DATA_DIR, "pronunciations.tsv")
+# Extra voice sources, in the format of server/sources.json.
+SOURCES_FILE = os.path.join(DATA_DIR, "sources.json")
 ENV_LINK = os.path.join(DATA_DIR, "env")
 SERVER_LOG = os.path.join(DATA_DIR, "server.log")
 CLIENT_LOG = os.path.join(DATA_DIR, "client.log")
@@ -18,8 +20,8 @@ BUILD_LOG = os.path.join(DATA_DIR, "build.log")
 
 DEFAULTS = {
     # The main voice: the first conversation to speak gets it, the next ones a
-    # random voice of its language, then of English. A blend such as
-    # "af_heart,af_bella" works too.
+    # random voice of its language, then of English, from the same source. A
+    # blend such as "af_heart,af_bella" or "af_heart:0.7,af_bella:0.3" works too.
     "CLAUDE_SPEAK_VOICE": "zf_xiaoxiao",
     # Optional: an explicit, space-separated pool, used instead of the above: its
     # first voice is the main one, the others are picked at random.
@@ -77,13 +79,29 @@ def load_config():
 SPEED_RANGE = (0.5, 2.0)
 
 
-def voice_tiers(config):
+def catalog():
+    """Every known voice: the built-in sources, then the user's SOURCES_FILE."""
+    return voices.Catalog.load(SOURCES_FILE)
+
+
+def main_voice(config, known):
+    """The main voice as written in `known` (a Catalog), and an error message when
+    the configured one is invalid and the default stands in for it."""
+    configured = config["CLAUDE_SPEAK_VOICE"] or DEFAULTS["CLAUDE_SPEAK_VOICE"]
+    try:
+        return known.normalize(configured), None
+    except ValueError as e:
+        return DEFAULTS["CLAUDE_SPEAK_VOICE"], f"CLAUDE_SPEAK_VOICE={configured} is not valid: {e}"
+
+
+def voice_tiers(config, known=None):
     """The voice tiers conversations pick from (voices.tiers_for); an explicit pool
     is two tiers: its first voice, then the others."""
     explicit = config["CLAUDE_SPEAK_VOICES"].split()
     if explicit:
         return [explicit[:1], explicit[1:]]
-    return voices.tiers_for(config["CLAUDE_SPEAK_VOICE"] or DEFAULTS["CLAUDE_SPEAK_VOICE"])
+    known = known or catalog()
+    return voices.tiers_for(main_voice(config, known)[0], known)
 
 
 def set_env_values(path, values, disable=()):
