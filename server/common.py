@@ -31,6 +31,7 @@ DEFAULTS = {
     "CLAUDE_SPEAK_LATENCY_MS": "1000",
     # CPU threads for synthesis: on every core, playback crackles.
     "CLAUDE_SPEAK_THREADS": "4",
+    # Speaking speed, within SPEED_RANGE; 1.0 is normal.
     "CLAUDE_SPEAK_SPEED": "1.0",
     # Loudness of the speech and sounds, 1 to 100.
     "CLAUDE_SPEAK_VOLUME": "100",
@@ -70,6 +71,10 @@ def load_config():
         if key in os.environ:
             config[key] = os.environ[key]
     return config
+
+
+# Kokoro sounds slurred below and garbled above this range.
+SPEED_RANGE = (0.5, 2.0)
 
 
 def voice_tiers(config):
@@ -116,6 +121,11 @@ def number(config, key):
         return float(config[key])
     except (KeyError, ValueError):
         return float(DEFAULTS[key])
+
+
+def speed(config):
+    """The speaking speed, kept within SPEED_RANGE."""
+    return min(max(number(config, "CLAUDE_SPEAK_SPEED"), SPEED_RANGE[0]), SPEED_RANGE[1])
 
 
 def volume(config):

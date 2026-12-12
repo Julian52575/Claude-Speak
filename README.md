@@ -36,7 +36,7 @@ I'll check the test suite first.        <- shown, not spoken
 - **Status line and `/speak`.** The status line shows 🎤 while the plugin is
   active, then your conversation's voice as gender, language and name, with 🔊
   while it speaks: `🎤 ♀️ ZH 🔊 xiaoxiao`. `/speak mute`, `/speak unmute`,
-  `/speak stop`, `/speak volume 60`, `/speak language fr`.
+  `/speak stop`, `/speak speed 1.2`, `/speak volume 60`, `/speak language fr`.
 - **Optional sounds** when a reply is done and when a tool call fails.
 
 ## Requirements
@@ -81,6 +81,8 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak stop` | Stop what is playing now and the rest of the current reply |
 | `/speak voice` | List the voices, by language and gender |
 | `/speak voice <name>` | Make `<name>` the main voice, e.g. `/speak voice af_bella` |
+| `/speak speed` | Show the speaking speed |
+| `/speak speed <0.5-2>` | Set the speaking speed, 1 is normal, e.g. `/speak speed 1.2` |
 | `/speak volume` | Show the volume |
 | `/speak volume <1-100>` | Set the volume of speech and sounds, e.g. `/speak volume 60` |
 | `/speak language` | List the reply languages |
@@ -101,7 +103,7 @@ restart needed.
 | `CLAUDE_SPEAK_PLAYER` | `auto` | `paplay`, `windows` (WSL only), or `auto`: paplay when a sound server is reachable, else Windows audio on WSL |
 | `CLAUDE_SPEAK_LATENCY_MS` | `1000` | paplay's buffer: smaller shortens the gaps between sentences, too small crackles |
 | `CLAUDE_SPEAK_THREADS` | `4` | CPU threads for synthesis; using every core makes playback crackle. Applies when the server restarts |
-| `CLAUDE_SPEAK_SPEED` | `1.0` | Speaking speed |
+| `CLAUDE_SPEAK_SPEED` | `1.0` | Speaking speed, 0.5 to 2 (set with `/speak speed`) |
 | `CLAUDE_SPEAK_VOLUME` | `100` | Volume of speech and sounds, 1 to 100 (set with `/speak volume`) |
 | `CLAUDE_SPEAK_LANGUAGE` | `auto` | Language the replies are written in (set with `/speak language`): `auto` (English, British for a British voice), `en-us`, `en-gb`, `es`, `fr`, `hi`, `it`, `ja`, `pt-br` or `zh` |
 | `CLAUDE_SPEAK_PAUSE` | `2.0` | Seconds between messages |

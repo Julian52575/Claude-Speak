@@ -8,7 +8,7 @@ import type { EngineInterface, Register } from 'claude-code'
 const SPEAK = /🎤([\s\S]*?)🎤|<speak>([\s\S]*?)<\/speak>/gi
 // A marker written in quotes ('🎤', "🎤", ‘🎤’, “🎤”, «🎤») names the marker: it is not one.
 const QUOTED_MARKER = /(['"‘“«])🎤\uFE0F?(['"’”»])/g
-const USAGE = '[status|mute|unmute|stop|voice [name]|volume [1-100]|language [code]]'
+const USAGE = '[status|mute|unmute|stop|voice [name]|speed [0.5-2]|volume [1-100]|language [code]]'
 const PUMP_MS = 200
 const STATUS_MS = 1000
 // Covers a server that has to start first (it loads its model in ~10 s).
@@ -168,7 +168,7 @@ async function refreshStatus($: EngineInterface): Promise<void> {
 
 async function runCommand($: EngineInterface, args: string): Promise<string> {
   const [action = '', ...rest] = args.trim().toLowerCase().split(/\s+/)
-  if (action === 'voice' || action === 'volume' || action === 'language') {
+  if (action === 'voice' || action === 'speed' || action === 'volume' || action === 'language') {
     const ran = await $.process.run(['python3', client, action, ...rest])
     await refreshStatus($)
     return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
@@ -194,6 +194,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     return [
       `Claude-Speak: ${status.muted ? 'muted' : 'on'}`,
       `voice for this conversation: ${voice ?? (refusal ? `none, ${refusal}` : 'assigned when it first speaks')}`,
+      `speed: ${status.speed}`,
       `volume: ${status.volume}`,
       `reply language: ${status.language}`,
       `speaking now: ${status.speaking === session ? 'yes' : status.speaking ? 'another conversation' : 'no'}`,
@@ -220,7 +221,7 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'speak',
-      description: 'Claude-Speak: status, mute, unmute, stop, voice, volume or reply language',
+      description: 'Claude-Speak: status, mute, unmute, stop, voice, speed, volume or reply language',
       argumentHint: USAGE,
       immediate: true,
     })

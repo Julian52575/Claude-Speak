@@ -76,6 +76,17 @@ class LanguageTest(unittest.TestCase):
         self.assertEqual(voices.lang_for("af_bella", ""), "a")
 
 
+class SpeedTest(unittest.TestCase):
+    def test_speed_is_kept_within_its_range(self):
+        def speed(value):
+            return common.speed(dict(common.DEFAULTS, CLAUDE_SPEAK_SPEED=value))
+        self.assertEqual(speed("1.0"), 1.0)
+        self.assertEqual(speed("1.35"), 1.35)
+        self.assertEqual(speed("9"), common.SPEED_RANGE[1])
+        self.assertEqual(speed("0.1"), common.SPEED_RANGE[0])
+        self.assertEqual(speed("fast"), 1.0)
+
+
 class VolumeTest(unittest.TestCase):
     def test_volume_is_a_clamped_gain(self):
         self.assertEqual(common.volume(dict(common.DEFAULTS)), 1.0)

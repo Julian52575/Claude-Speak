@@ -8,6 +8,7 @@ Usage:
   client.py warmup             build the env and start the server in the background
   client.py status             print the server status and mute state as JSON
   client.py voice [NAME]       list the voices, or make NAME the main voice
+  client.py speed [X]          show the speaking speed, or set it to X (common.SPEED_RANGE)
   client.py volume [N]         show the volume, or set it to N (1 to 100)
   client.py language [CODE]    list the languages, or set the reply language
 
@@ -232,6 +233,7 @@ def status():
     state["envReady"] = env_ready()
     config = common.load_config()
     state["volume"] = round(common.volume(config) * 100)
+    state["speed"] = common.speed(config)
     state["language"] = config["CLAUDE_SPEAK_LANGUAGE"]
     print(json.dumps(state))
 
@@ -280,6 +282,24 @@ def volume(args):
           " (from the next message with the Windows player).")
 
 
+def speed(args):
+    low, high = common.SPEED_RANGE
+    if not args:
+        value = common.speed(common.load_config())
+        print(f"Speed: {value:g}. Set it with /speak speed <{low:g}-{high:g}>; 1 is normal.")
+        return
+    text = "".join(args).strip()
+    try:
+        value = float(text)
+    except ValueError:
+        value = float("nan")
+    if not low <= value <= high:
+        sys.exit(f"Speed must be a number from {low:g} to {high:g} (1 is normal), not {text!r}.")
+    value = round(value, 2)
+    save_setting("CLAUDE_SPEAK_SPEED", f"{value:g}")
+    print(f"Speed: {value:g}. It applies from the next message.")
+
+
 def language(args):
     if not args:
         print(voices.describe_languages(common.load_config()["CLAUDE_SPEAK_LANGUAGE"]))
@@ -319,6 +339,8 @@ def main():
         status()
     elif command == "voice":
         voice(args)
+    elif command == "speed":
+        speed(args)
     elif command == "volume":
         volume(args)
     elif command == "language":

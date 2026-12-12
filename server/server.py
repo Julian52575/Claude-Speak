@@ -255,7 +255,7 @@ def speak(text, voice, gen):
     if gen != generation:
         return
     pipeline = get_pipeline(lang_for(voice))
-    speed = common.number(config, "CLAUDE_SPEAK_SPEED")
+    speed = common.speed(config)
     pause = common.number(config, "CLAUDE_SPEAK_PAUSE")
     comma_pause = common.number(config, "CLAUDE_SPEAK_COMMA_PAUSE")
     sentence_pause = common.number(config, "CLAUDE_SPEAK_SENTENCE_PAUSE")
