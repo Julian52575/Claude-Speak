@@ -39,6 +39,11 @@ DEFAULTS = {
     "CLAUDE_SPEAK_LANGUAGE": "auto",
     # Seconds of silence between two messages; sentences of one message flow on.
     "CLAUDE_SPEAK_PAUSE": "2.0",
+    # Seconds of silence after each sentence of a message.
+    "CLAUDE_SPEAK_SENTENCE_PAUSE": "0.45",
+    # Seconds of silence added to the pause at a comma, semicolon or colon
+    # (English only: other languages give no word timings).
+    "CLAUDE_SPEAK_COMMA_PAUSE": "0.15",
     # WAV files; empty or missing means no sound.
     "CLAUDE_SPEAK_DONE_SOUND": "",
     "CLAUDE_SPEAK_ERROR_SOUND": "",

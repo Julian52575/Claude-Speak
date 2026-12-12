@@ -105,6 +105,8 @@ restart needed.
 | `CLAUDE_SPEAK_VOLUME` | `100` | Volume of speech and sounds, 1 to 100 (set with `/speak volume`) |
 | `CLAUDE_SPEAK_LANGUAGE` | `auto` | Language the replies are written in (set with `/speak language`): `auto` (English, British for a British voice), `en-us`, `en-gb`, `es`, `fr`, `hi`, `it`, `ja`, `pt-br` or `zh` |
 | `CLAUDE_SPEAK_PAUSE` | `2.0` | Seconds between messages |
+| `CLAUDE_SPEAK_SENTENCE_PAUSE` | `0.45` | Seconds of silence after each sentence of a message |
+| `CLAUDE_SPEAK_COMMA_PAUSE` | `0.15` | Seconds added to the pause at a comma, semicolon or colon (English only) |
 | `CLAUDE_SPEAK_DONE_SOUND` | empty | WAV played when a reply is done; empty or missing file: none |
 | `CLAUDE_SPEAK_ERROR_SOUND` | empty | WAV played when a tool call fails |
 | `CLAUDE_SPEAK_IDLE_MINUTES` | `30` | Minutes before the idle server exits |

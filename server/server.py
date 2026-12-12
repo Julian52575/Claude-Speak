@@ -60,9 +60,14 @@ LOG_KEEP_LINES = 500
 # Sentences are synthesized one at a time so the first is heard sooner.
 SENTENCE_SPLIT = r"(?<=[.!?])\s+"
 # Kokoro pads each sentence with ~0.4 s of silence before and ~0.7 s after, which
-# adds up to a long gap between sentences; keep this much of each.
+# adds up to a long gap between sentences; the start keeps this much of it, the end
+# CLAUDE_SPEAK_SENTENCE_PAUSE.
 KEEP_LEAD = 0.05
-KEEP_TAIL = 0.3
+# Kokoro has no pause setting: the pause it makes at these marks is lengthened.
+COMMA_MARKS = (",", ";", ":")
+# Token timestamps are approximate: silence goes in at the quietest point this
+# close to the mark, so it does not cut into a word.
+COMMA_SEARCH = 0.1
 
 pipelines = {}
 wav_dir = tempfile.mkdtemp(prefix="claude-speak-")
@@ -210,12 +215,39 @@ def play(path, gen, pause):
     return True
 
 
-def trim_silence(audio):
+def trim_silence(audio, tail):
+    """`audio` with KEEP_LEAD seconds of silence before the voice and `tail` after it."""
     loud = np.nonzero(np.abs(audio) > 0.01 * np.abs(audio).max())[0]
     if len(loud) == 0:
         return audio
     start = max(loud[0] - int(KEEP_LEAD * SAMPLE_RATE), 0)
-    return audio[start:loud[-1] + int(KEEP_TAIL * SAMPLE_RATE)]
+    end = loud[-1] + int(tail * SAMPLE_RATE)
+    return np.pad(audio[start:end], (0, max(end - len(audio), 0)))
+
+
+def quietest_point(audio, around):
+    """The middle of the quietest 10 ms within COMMA_SEARCH seconds of `around`."""
+    width = SAMPLE_RATE // 100
+    reach = int(COMMA_SEARCH * SAMPLE_RATE)
+    lo, hi = max(around - reach, 0), min(around + reach, len(audio))
+    if hi - lo <= width:
+        return around
+    energy = np.convolve(np.abs(audio[lo:hi]), np.ones(width), mode="valid")
+    return lo + int(np.argmin(energy)) + width // 2
+
+
+def lengthen_commas(audio, tokens, extra):
+    """Add `extra` seconds of silence in the middle of the pause at each comma mark.
+    Only the English pipeline gives token timestamps; other languages are unchanged."""
+    if extra <= 0 or not tokens:
+        return audio
+    marks = [int((t.start_ts + t.end_ts) / 2 * SAMPLE_RATE) for t in tokens
+             if t.text in COMMA_MARKS and t.start_ts is not None and t.end_ts is not None]
+    cuts = [quietest_point(audio, mark) for mark in marks if 0 < mark < len(audio)]
+    if not cuts:
+        return audio
+    silence = np.zeros(int(extra * SAMPLE_RATE), dtype=audio.dtype)
+    return np.insert(audio, np.repeat(cuts, len(silence)), np.tile(silence, len(cuts)))
 
 
 def speak(text, voice, gen):
@@ -225,11 +257,14 @@ def speak(text, voice, gen):
     pipeline = get_pipeline(lang_for(voice))
     speed = common.number(config, "CLAUDE_SPEAK_SPEED")
     pause = common.number(config, "CLAUDE_SPEAK_PAUSE")
+    comma_pause = common.number(config, "CLAUDE_SPEAK_COMMA_PAUSE")
+    sentence_pause = common.number(config, "CLAUDE_SPEAK_SENTENCE_PAUSE")
     chunks = pipeline(text, voice=voice, speed=speed, split_pattern=SENTENCE_SPLIT)
-    for i, (_, _, audio) in enumerate(chunks):
+    for i, result in enumerate(chunks):
         if gen != generation:
             return
-        audio = trim_silence(np.asarray(audio))
+        audio = lengthen_commas(np.asarray(result.audio), result.tokens, comma_pause)
+        audio = trim_silence(audio, sentence_pause)
         path = os.path.join(wav_dir, f"{time.time_ns()}-{i}.wav")
         sf.write(path, audio, SAMPLE_RATE)
         # Only the first sentence waits for the pause; the rest of the message flows on.
