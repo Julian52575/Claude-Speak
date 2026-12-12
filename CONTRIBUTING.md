@@ -63,6 +63,21 @@ The usual tags are `TODO` (work to do), `FIXME` (known broken), `BUG`
 says who wrote it and when. Search for them with
 `grep -rnE '\b(TODO|FIXME|BUG|HACK|XXX)\b' server hooks`.
 
+## Command output: a Usage section
+
+A `/speak` command that takes parameters prints a short Usage section, like a
+terminal tool, when it runs without arguments and after an error: the syntax
+first, then a few examples. `[x]` is a parameter, `?[x]` an optional one
+that falls back to the current setting. Build it with `client.usage()`:
+
+```
+Usage:
+    /speak try [message] ?[voice] ?[volume] ?[speed]
+    /speak try "Nice to meet you !" zf_xiaoxiao 0.5
+```
+
+Keep it simple and short.
+
 ## Before you push
 
 ```
