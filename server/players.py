@@ -2,6 +2,8 @@
 
 Each player calls `on_done(player)` after every clip it finished playing, and
 `on_exit(player)` once when it stops for good (stopped, or its process died).
+A player with `prepares` set calls `prepare(path)` just before a clip starts and
+plays the path it returns, so settings such as the volume apply to queued clips.
 """
 import os
 import queue
@@ -31,6 +33,9 @@ def is_wsl():
 
 class WindowsPlayer:
     """WSL: plays through Windows audio with PowerShell's SoundPlayer."""
+
+    # Clips go to PowerShell as soon as they are queued.
+    prepares = False
 
     def __init__(self, on_done, on_exit):
         self.on_done, self.on_exit = on_done, on_exit
@@ -62,8 +67,11 @@ class WindowsPlayer:
 class PaplayPlayer:
     """Linux: plays through PulseAudio or PipeWire (pipewire-pulse) with paplay."""
 
-    def __init__(self, on_done, on_exit, binary):
+    prepares = True
+
+    def __init__(self, on_done, on_exit, binary, prepare=None):
         self.on_done, self.on_exit, self.binary = on_done, on_exit, binary
+        self.prepare = prepare or (lambda path: path)
         self.clips = queue.Queue()
         self.proc = None
         self.alive = True
@@ -73,6 +81,8 @@ class PaplayPlayer:
     def _run(self):
         while True:
             path = self.clips.get()
+            if path is not None and self.alive:
+                path = self.prepare(path)
             with self.lock:
                 if not self.alive or path is None:
                     break
@@ -114,7 +124,7 @@ def paplay_binary(env_dir):
     return bundled if os.path.exists(bundled) else shutil.which("paplay")
 
 
-def make_player(choice, env_dir, on_done, on_exit):
+def make_player(choice, env_dir, on_done, on_exit, prepare=None):
     """`choice` is auto, windows or paplay. auto prefers paplay; under WSL without
     WSLg's sound server it falls back to Windows audio."""
     choice = (choice or "auto").lower()
@@ -131,4 +141,4 @@ def make_player(choice, env_dir, on_done, on_exit):
         return WindowsPlayer(on_done, on_exit)
     if binary is None:
         raise RuntimeError("paplay not found: install PulseAudio or pipewire-pulse")
-    return PaplayPlayer(on_done, on_exit, binary)
+    return PaplayPlayer(on_done, on_exit, binary, prepare)

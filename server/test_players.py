@@ -1,5 +1,6 @@
 import os
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -39,6 +40,20 @@ class MakePlayerTest(unittest.TestCase):
     def test_missing_paplay_is_an_error(self):
         with self.assertRaises(RuntimeError):
             chosen("paplay", wsl=False, wslg=False, powershell=False, paplay=None)
+
+
+class PaplayPlayerTest(unittest.TestCase):
+    def test_each_clip_is_prepared_just_before_it_plays(self):
+        prepared, played = [], []
+        done = threading.Event()
+        player = players.PaplayPlayer(lambda _: done.set(), lambda _: None, "true",
+                                      lambda path: prepared.append(path) or path + ".vol")
+        with mock.patch.object(players.subprocess, "Popen",
+                               side_effect=lambda args, **_: played.append(args[-1]) or mock.Mock()):
+            player.play("a.wav")
+            self.assertTrue(done.wait(2))
+        player.stop()
+        self.assertEqual((prepared, played), (["a.wav"], ["a.wav.vol"]))
 
 
 if __name__ == "__main__":

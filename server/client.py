@@ -276,7 +276,8 @@ def volume(args):
     if not value.isdigit() or not 1 <= int(value) <= 100:
         sys.exit(f"Volume must be a whole number from 1 to 100, not {value!r}.")
     save_setting("CLAUDE_SPEAK_VOLUME", str(int(value)))
-    print(f"Volume: {int(value)}. It applies from the next message.")
+    print(f"Volume: {int(value)}. It applies from the next sentence"
+          " (from the next message with the Windows player).")
 
 
 def language(args):

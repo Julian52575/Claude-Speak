@@ -96,7 +96,7 @@ def restart_player():
     if player and player.is_alive():
         player.stop()
     player_choice = config["CLAUDE_SPEAK_PLAYER"]
-    player = players.make_player(player_choice, common.ENV_LINK, clip_done, player_exited)
+    player = players.make_player(player_choice, common.ENV_LINK, clip_done, player_exited, scaled)
     clips_playing = 0
     log(f"player: {type(player).__name__}")
 
@@ -165,6 +165,21 @@ def wait_turn(gen, pause):
         played.wait(None if clips_playing > 0 else max(remaining, 0.01))
 
 
+def scaled(path):
+    """`path` at the volume set now: a scaled copy, or `path` itself at full volume."""
+    try:
+        gain = common.volume(common.load_config())
+        if gain >= 1:
+            return path
+        audio, rate = sf.read(path)
+        out = os.path.join(wav_dir, f"{time.time_ns()}-vol.wav")
+        sf.write(out, audio * gain, rate)
+        return out
+    except Exception as e:
+        log(f"volume not applied: {e!r}")
+        return path
+
+
 def play(path, gen, pause):
     global clips_playing
     with played:
@@ -172,7 +187,8 @@ def play(path, gen, pause):
             wait_turn(gen, pause)
         if gen != generation:
             return False
-        player.play(path)
+        # A player that prepares clips applies the volume when each one starts.
+        player.play(path if player.prepares else scaled(path))
         clips_playing += 1
     return True
 
@@ -184,12 +200,11 @@ def speak(text, voice, gen):
     pipeline = get_pipeline(lang_for(voice))
     speed = common.number(config, "CLAUDE_SPEAK_SPEED")
     pause = common.number(config, "CLAUDE_SPEAK_PAUSE")
-    gain = common.volume(config)
     chunks = pipeline(text, voice=voice, speed=speed, split_pattern=SENTENCE_SPLIT)
     for i, (_, _, audio) in enumerate(chunks):
         if gen != generation:
             return
-        audio = np.asarray(audio) * gain
+        audio = np.asarray(audio)
         path = os.path.join(wav_dir, f"{time.time_ns()}-{i}.wav")
         sf.write(path, audio, SAMPLE_RATE)
         # Only the first sentence waits for the pause; the rest of the message flows on.
@@ -203,11 +218,6 @@ def play_sound(kind, gen):
     path = os.path.expanduser(path)
     if gen != generation or not path or not os.path.isfile(path):
         return
-    gain = common.volume(config)
-    if gain < 1:
-        audio, rate = sf.read(path)
-        path = os.path.join(wav_dir, f"{time.time_ns()}-{kind}.wav")
-        sf.write(path, audio * gain, rate)
     if play(path, gen, 0.0):
         log(f"queued {kind} sound")
 
