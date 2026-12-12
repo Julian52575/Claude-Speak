@@ -51,6 +51,10 @@ WAV_MAX_AGE = 10 * 60
 LOG_KEEP_LINES = 500
 # Sentences are synthesized one at a time so the first is heard sooner.
 SENTENCE_SPLIT = r"(?<=[.!?])\s+"
+# Kokoro pads each sentence with ~0.4 s of silence before and ~0.7 s after, which
+# adds up to a long gap between sentences; keep this much of each.
+KEEP_LEAD = 0.05
+KEEP_TAIL = 0.3
 
 pipelines = {}
 wav_dir = tempfile.mkdtemp(prefix="claude-speak-")
@@ -58,7 +62,7 @@ lock = threading.Lock()
 played = threading.Condition(lock)
 generation = 0
 player = None
-# The CLAUDE_SPEAK_PLAYER setting the player was made for.
+# The player settings the player was made for.
 player_choice = None
 jobs = queue.Queue()
 pending = 0
@@ -95,10 +99,15 @@ def restart_player():
     global player, player_choice, clips_playing
     if player and player.is_alive():
         player.stop()
-    player_choice = config["CLAUDE_SPEAK_PLAYER"]
-    player = players.make_player(player_choice, common.ENV_LINK, clip_done, player_exited, scaled)
+    player_choice = player_settings()
+    player = players.make_player(config["CLAUDE_SPEAK_PLAYER"], common.ENV_LINK, clip_done,
+                                 player_exited, scaled, common.number(config, "CLAUDE_SPEAK_LATENCY_MS"))
     clips_playing = 0
     log(f"player: {type(player).__name__}")
+
+
+def player_settings():
+    return config["CLAUDE_SPEAK_PLAYER"], config["CLAUDE_SPEAK_LATENCY_MS"]
 
 
 def clip_done(source):
@@ -193,6 +202,14 @@ def play(path, gen, pause):
     return True
 
 
+def trim_silence(audio):
+    loud = np.nonzero(np.abs(audio) > 0.01 * np.abs(audio).max())[0]
+    if len(loud) == 0:
+        return audio
+    start = max(loud[0] - int(KEEP_LEAD * SAMPLE_RATE), 0)
+    return audio[start:loud[-1] + int(KEEP_TAIL * SAMPLE_RATE)]
+
+
 def speak(text, voice, gen):
     # A job queued before a stop must not spend time synthesizing.
     if gen != generation:
@@ -204,7 +221,7 @@ def speak(text, voice, gen):
     for i, (_, _, audio) in enumerate(chunks):
         if gen != generation:
             return
-        audio = np.asarray(audio)
+        audio = trim_silence(np.asarray(audio))
         path = os.path.join(wav_dir, f"{time.time_ns()}-{i}.wav")
         sf.write(path, audio, SAMPLE_RATE)
         # Only the first sentence waits for the pause; the rest of the message flows on.
@@ -299,7 +316,7 @@ def handle(request):
         log(f"accepted {str(session)[:8]}: {job['text'][:50]!r}")
     # A changed player setting applies once nothing is playing.
     if not player or not player.is_alive() or (
-            player_choice != config["CLAUDE_SPEAK_PLAYER"] and not is_busy()):
+            player_choice != player_settings() and not is_busy()):
         try:
             restart_player()
         except RuntimeError as e:

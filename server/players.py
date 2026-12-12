@@ -69,8 +69,11 @@ class PaplayPlayer:
 
     prepares = True
 
-    def __init__(self, on_done, on_exit, binary, prepare=None):
+    def __init__(self, on_done, on_exit, binary, prepare=None, latency_ms=None):
         self.on_done, self.on_exit, self.binary = on_done, on_exit, binary
+        # paplay's default 2 s buffer drains for ~1.6 s after each clip: dead air
+        # between sentences, as every sentence is its own paplay.
+        self.options = [f"--latency-msec={int(latency_ms)}"] if latency_ms else []
         self.prepare = prepare or (lambda path: path)
         self.clips = queue.Queue()
         self.proc = None
@@ -87,7 +90,7 @@ class PaplayPlayer:
                 if not self.alive or path is None:
                     break
                 self.proc = subprocess.Popen(
-                    [self.binary, path], env=pulse_env(),
+                    [self.binary, *self.options, path], env=pulse_env(),
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
             self.proc.wait()
@@ -124,7 +127,7 @@ def paplay_binary(env_dir):
     return bundled if os.path.exists(bundled) else shutil.which("paplay")
 
 
-def make_player(choice, env_dir, on_done, on_exit, prepare=None):
+def make_player(choice, env_dir, on_done, on_exit, prepare=None, latency_ms=None):
     """`choice` is auto, windows or paplay. auto prefers paplay; under WSL without
     WSLg's sound server it falls back to Windows audio."""
     choice = (choice or "auto").lower()
@@ -141,4 +144,4 @@ def make_player(choice, env_dir, on_done, on_exit, prepare=None):
         return WindowsPlayer(on_done, on_exit)
     if binary is None:
         raise RuntimeError("paplay not found: install PulseAudio or pipewire-pulse")
-    return PaplayPlayer(on_done, on_exit, binary, prepare)
+    return PaplayPlayer(on_done, on_exit, binary, prepare, latency_ms)
