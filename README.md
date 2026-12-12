@@ -100,6 +100,7 @@ restart needed.
 | `CLAUDE_SPEAK_VOICES` | empty | Optional explicit pool, space-separated, used instead: its first voice is the main one, the others are picked at random |
 | `CLAUDE_SPEAK_PLAYER` | `auto` | `paplay`, `windows` (WSL only), or `auto`: paplay when a sound server is reachable, else Windows audio on WSL |
 | `CLAUDE_SPEAK_LATENCY_MS` | `1000` | paplay's buffer: smaller shortens the gaps between sentences, too small crackles |
+| `CLAUDE_SPEAK_THREADS` | `4` | CPU threads for synthesis; using every core makes playback crackle. Applies when the server restarts |
 | `CLAUDE_SPEAK_SPEED` | `1.0` | Speaking speed |
 | `CLAUDE_SPEAK_VOLUME` | `100` | Volume of speech and sounds, 1 to 100 (set with `/speak volume`) |
 | `CLAUDE_SPEAK_LANGUAGE` | `auto` | Language the replies are written in (set with `/speak language`): `auto` (English, British for a British voice), `en-us`, `en-gb`, `es`, `fr`, `hi`, `it`, `ja`, `pt-br` or `zh` |

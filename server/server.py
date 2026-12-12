@@ -42,9 +42,17 @@ signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
 warnings.filterwarnings("ignore")
 
+# Synthesis on every core starves the audio path, which then crackles (WSLg); a
+# lower priority does not help. Set before the imports, which read it.
+THREADS = max(1, min(int(common.number(common.load_config(), "CLAUDE_SPEAK_THREADS")), os.cpu_count() or 1))
+os.environ["OMP_NUM_THREADS"] = os.environ["MKL_NUM_THREADS"] = str(THREADS)
+
 import numpy as np  # noqa: E402
 import soundfile as sf  # noqa: E402
+import torch  # noqa: E402
 from kokoro import KPipeline  # noqa: E402
+
+torch.set_num_threads(THREADS)
 
 SAMPLE_RATE = 24000
 WAV_MAX_AGE = 10 * 60

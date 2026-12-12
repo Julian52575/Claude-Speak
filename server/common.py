@@ -29,6 +29,8 @@ DEFAULTS = {
     # paplay's buffer in milliseconds: each sentence waits about a third of it to
     # drain, but a small one crackles through WSLg.
     "CLAUDE_SPEAK_LATENCY_MS": "1000",
+    # CPU threads for synthesis: on every core, playback crackles.
+    "CLAUDE_SPEAK_THREADS": "4",
     "CLAUDE_SPEAK_SPEED": "1.0",
     # Loudness of the speech and sounds, 1 to 100.
     "CLAUDE_SPEAK_VOLUME": "100",
