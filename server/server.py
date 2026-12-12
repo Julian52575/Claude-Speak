@@ -178,6 +178,9 @@ def play(path, gen, pause):
 
 
 def speak(text, voice, gen):
+    # A job queued before a stop must not spend time synthesizing.
+    if gen != generation:
+        return
     pipeline = get_pipeline(lang_for(voice))
     speed = common.number(config, "CLAUDE_SPEAK_SPEED")
     pause = common.number(config, "CLAUDE_SPEAK_PAUSE")
@@ -198,7 +201,7 @@ def speak(text, voice, gen):
 def play_sound(kind, gen):
     path = config.get(f"CLAUDE_SPEAK_{kind.upper()}_SOUND", "")
     path = os.path.expanduser(path)
-    if not path or not os.path.isfile(path):
+    if gen != generation or not path or not os.path.isfile(path):
         return
     gain = common.volume(config)
     if gain < 1:

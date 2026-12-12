@@ -26,6 +26,10 @@ let voiceRules = ''
 // Set while the server refuses this conversation because every voice is in use;
 // the conversation is warned once each time it becomes set.
 let refusal: string | undefined
+// The main loop's turn in progress, and one that /speak stop silenced: its later
+// spoken parts and its done sound are dropped.
+let currentTurn: string | undefined
+let silencedTurn: string | undefined
 
 /** The marked parts of a reply, in order, leaving out markers shown inside code. */
 export function spokenParts(text: string): string[] {
@@ -88,6 +92,18 @@ async function pump($: EngineInterface): Promise<void> {
   } finally {
     isSending = false
   }
+}
+
+/** Drop the queued speech and silence the server now, not behind the queue. */
+async function stopNow($: EngineInterface): Promise<void> {
+  const wasSending = isSending
+  for (let i = outbox.length - 1; i >= 0; i--) {
+    const kind = outbox[i]?.args[0]
+    if (kind === 'say' || kind === 'sound') outbox.splice(i, 1)
+  }
+  await $.process.run(['python3', client, 'stop']).catch(() => undefined)
+  // A say already on its way can reach the server after this stop.
+  if (wasSending) queue(['stop'])
 }
 
 async function readText($: EngineInterface, path: string): Promise<string> {
@@ -154,13 +170,14 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   }
   if (action === 'mute' || action === 'unmute') {
     await $.fs.write(`${dataDir}/mute`, action === 'mute' ? 'on\n' : 'off\n')
-    if (action === 'mute') queue(['stop'])
+    if (action === 'mute') await stopNow($)
     await refreshStatus($)
     return action === 'mute' ? 'Claude-Speak muted.' : 'Claude-Speak unmuted.'
   }
   if (action === 'stop') {
-    queue(['stop'])
-    return 'Stopped speaking.'
+    silencedTurn = currentTurn
+    await stopNow($)
+    return currentTurn === undefined ? 'Stopped speaking.' : 'Stopped speaking, for the rest of this reply too.'
   }
   if (action !== '' && action !== 'status') {
     return `Usage: /speak ${USAGE}`
@@ -225,22 +242,27 @@ export const register: Register = on => {
   on('command.run', { command: 'speak' }, async ($, e) => ({ text: await runCommand($, e.args) }))
 
   on('turn.step', async function* ($, e, next) {
-    const response = yield* next(e)
     // A subagent's steps are its own work, not a reply to the person.
-    if (e.agentId === undefined) {
+    if (e.agentId === undefined) currentTurn = e.turnId
+    const response = yield* next(e)
+    if (e.agentId === undefined && e.turnId !== silencedTurn) {
       for (const part of spokenParts(response.answer)) queue(['say', session], part)
     }
     return response
   })
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined && e.reason === 'answer') queue(['sound', session, 'done'])
+    if (e.agentId === undefined) {
+      if (e.reason === 'answer' && e.turnId !== silencedTurn) queue(['sound', session, 'done'])
+      currentTurn = undefined
+      silencedTurn = undefined
+    }
     return next(e)
   })
 
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
-    if (ran.deny === undefined && ran.isError === true) queue(['sound', session, 'error'])
+    if (ran.deny === undefined && ran.isError === true && silencedTurn === undefined) queue(['sound', session, 'error'])
     return ran
   }).catch(($, e, next) => next(e))
 }

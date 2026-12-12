@@ -78,7 +78,7 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak` | Show whether speech is on, this conversation's voice, and what is playing |
 | `/speak mute` | Stop speaking and stay silent, in every conversation |
 | `/speak unmute` | Speak again |
-| `/speak stop`, `/speak volume 60`, `/speak language fr`.| Stop what is playing now |
+| `/speak stop` | Stop what is playing now and the rest of the current reply |
 | `/speak voice` | List the voices, by language and gender |
 | `/speak voice <name>` | Make `<name>` the main voice, e.g. `/speak voice af_bella` |
 | `/speak volume` | Show the volume |
