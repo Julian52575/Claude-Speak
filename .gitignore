@@ -4,3 +4,4 @@ result-*
 __pycache__/
 .claude-plugin/types/
 node_modules/
+tsconfig.json
