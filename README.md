@@ -41,7 +41,8 @@ I'll check the test suite first.        <- shown, not spoken
 - **Status line and `/speak`.** The status line shows 🎤 while the plugin is
   active, then your conversation's voice as gender, language and name, with 🔊
   while it speaks: `🎤 ♀️ ZH 🔊 xiaoxiao`. `/speak mute`, `/speak unmute`,
-  `/speak stop`, `/speak speed 1.2`, `/speak volume 60`, `/speak language fr`.
+  `/speak stop`, `/speak speed 1.2`, `/speak volume 60`, `/speak language fr`,
+  and `/speak try Hello af_bella 0.6 1.2` to hear a voice before choosing it.
 - **Optional sounds** when a reply is done and when a tool call fails.
 
 ## Requirements
@@ -93,6 +94,7 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak volume <1-100>` | Set the volume of speech and sounds, e.g. `/speak volume 60` |
 | `/speak language` | List the reply languages |
 | `/speak language <code>` | Pronounce replies as that language, e.g. `/speak language fr` |
+| `/speak try [message] [voice] [volume] [speed]` | Hear a message once before choosing settings, e.g. `/speak try Hello there af_bella 0.6 1.2`. Volume is 0.01 to 1, speed 0.5 to 2; what is left out uses the current voice, volume and speed, and with no message it says a sample sentence. The settings are the last words, and numbers count only right after a voice, so `/speak try I have 3 cats` says it all. It plays at once and saves nothing, even when muted: what it cut off resumes after it, after the pause between messages |
 
 Claude also accepts `<speak>...</speak>` as the marker.
 

@@ -7,11 +7,16 @@ connection on a Unix socket, then read one JSON object back:
                                                   {"refused": reason} when no voice is free
   {"type": "sound", "session": id, "kind": kind}  play the configured done/error sound
   {"type": "stop"}                                silence everything
+  {"type": "try", "voice": spec, "text": text, "volume": gain, "speed": x}
+                                                  speak text now with these settings,
+                                                  saving none; what it cut off resumes
+                                                  after it and CLAUDE_SPEAK_PAUSE
 While anything is queued or playing, requests from that conversation are queued
 and requests from any other conversation are ignored. Each conversation gets its
 own voice: the main voice first, then a random free one (common.voice_tiers).
 Each voice source (voices.Catalog) has its own model, loaded when first used.
 """
+import collections
 import fcntl
 import json
 import os
@@ -87,6 +92,17 @@ jobs = queue.Queue()
 pending = 0
 # Conversation whose speech is queued or playing.
 speaker = None
+# Clips sent to the player that have not finished, oldest first: a sample takes
+# them back when it cuts in and gives them back after it.
+in_flight = collections.deque()
+held = []
+# The sample (/speak try) playing or being made, and whether it has cut in.
+current_try = None
+sample_cut_in = False
+# One sentence is synthesized at a time, so a sample can be made during a message.
+synth_lock = threading.Lock()
+# path -> gain for clips played at their own volume instead of the configured one.
+clip_gains = {}
 # Clips sent to the player that have not finished playing yet.
 clips_playing = 0
 # When the player last finished a clip.
@@ -119,6 +135,7 @@ def restart_player():
     global player, player_choice, clips_playing
     if player and player.is_alive():
         player.stop()
+    in_flight.clear()
     player_choice = player_settings()
     player = players.make_player(config["CLAUDE_SPEAK_PLAYER"], common.ENV_LINK, clip_done,
                                  player_exited, scaled, common.number(config, "CLAUDE_SPEAK_LATENCY_MS"))
@@ -135,6 +152,8 @@ def clip_done(source):
     with played:
         if source is player:
             clips_playing = max(0, clips_playing - 1)
+            if in_flight:
+                in_flight.popleft()
             last_clip_end = time.time()
             played.notify_all()
             if not is_busy():
@@ -147,6 +166,7 @@ def player_exited(source):
         # A dead player plays nothing more.
         if source is player:
             clips_playing = 0
+            in_flight.clear()
             played.notify_all()
 
 
@@ -211,21 +231,25 @@ def lang_for(voice):
 
 
 def is_busy():
-    return pending > 0 or clips_playing > 0
+    """Whether a conversation's speech is queued or playing; a sample does not count."""
+    return pending > 0 or bool(held) or (clips_playing > 0 and not sample_cut_in)
 
 
 def wait_turn(gen, pause):
-    """Hold the next message until the previous one ended plus `pause` seconds.
-    Called with `played` held."""
-    while gen == generation and (clips_playing > 0 or time.time() < last_clip_end + pause):
+    """Hold the next message until the previous one and any sample ended, plus
+    `pause` seconds. Called with `played` held."""
+    while gen == generation and (current_try is not None or clips_playing > 0
+                                 or time.time() < last_clip_end + pause):
         remaining = last_clip_end + pause - time.time()
-        played.wait(None if clips_playing > 0 else max(remaining, 0.01))
+        played.wait(None if current_try is not None or clips_playing > 0 else max(remaining, 0.01))
 
 
 def scaled(path):
     """`path` at the volume set now: a scaled copy, or `path` itself at full volume."""
     try:
-        gain = common.volume(common.load_config())
+        gain = clip_gains.pop(path, None)
+        if gain is None:
+            gain = common.volume(common.load_config())
         if gain >= 1:
             return path
         audio, rate = sf.read(path)
@@ -237,16 +261,24 @@ def scaled(path):
         return path
 
 
-def play(path, gen, pause):
+def send_clip(path):
+    """Called with `played` held."""
     global clips_playing
+    # A player that prepares clips applies the volume when each one starts.
+    player.play(path if player.prepares else scaled(path))
+    in_flight.append(path)
+    clips_playing += 1
+
+
+def play(path, gen, pause):
     with played:
         if pause is not None:
             wait_turn(gen, pause)
+        while gen == generation and current_try is not None:
+            played.wait()
         if gen != generation:
             return False
-        # A player that prepares clips applies the volume when each one starts.
-        player.play(path if player.prepares else scaled(path))
-        clips_playing += 1
+        send_clip(path)
     return True
 
 
@@ -285,29 +317,90 @@ def lengthen_commas(audio, tokens, extra):
     return np.insert(audio, np.repeat(cuts, len(silence)), np.tile(silence, len(cuts)))
 
 
+def synthesize(text, voice, gen, speed):
+    """Yield a WAV path and its length for each sentence of `text`."""
+    with synth_lock:
+        source, pack = voice_pack(voice)
+        pipeline = get_pipeline(source, lang_for(voice))
+    comma_pause = common.number(config, "CLAUDE_SPEAK_COMMA_PAUSE")
+    sentence_pause = common.number(config, "CLAUDE_SPEAK_SENTENCE_PAUSE")
+    chunks = pipeline(text, voice=pack, split_pattern=SENTENCE_SPLIT,
+                      speed=lambda phonemes: speed * source.speed_factor(phonemes))
+    while gen == generation:
+        with synth_lock:
+            result = next(chunks, None)
+        if result is None:
+            return
+        audio = lengthen_commas(np.asarray(result.audio), result.tokens, comma_pause)
+        audio = trim_silence(audio, sentence_pause)
+        path = os.path.join(wav_dir, f"{time.time_ns()}.wav")
+        sf.write(path, audio, SAMPLE_RATE)
+        yield path, len(audio) / SAMPLE_RATE
+
+
 def speak(text, voice, gen):
     # A job queued before a stop must not spend time synthesizing.
     if gen != generation:
         return
-    source, pack = voice_pack(voice)
-    pipeline = get_pipeline(source, lang_for(voice))
-    base_speed = common.speed(config)
     pause = common.number(config, "CLAUDE_SPEAK_PAUSE")
-    comma_pause = common.number(config, "CLAUDE_SPEAK_COMMA_PAUSE")
-    sentence_pause = common.number(config, "CLAUDE_SPEAK_SENTENCE_PAUSE")
-    chunks = pipeline(text, voice=pack, split_pattern=SENTENCE_SPLIT,
-                      speed=lambda phonemes: base_speed * source.speed_factor(phonemes))
-    for i, result in enumerate(chunks):
-        if gen != generation:
-            return
-        audio = lengthen_commas(np.asarray(result.audio), result.tokens, comma_pause)
-        audio = trim_silence(audio, sentence_pause)
-        path = os.path.join(wav_dir, f"{time.time_ns()}-{i}.wav")
-        sf.write(path, audio, SAMPLE_RATE)
+    for i, (path, seconds) in enumerate(synthesize(text, voice, gen, common.speed(config))):
         # Only the first sentence waits for the pause; the rest of the message flows on.
         if not play(path, gen, pause if i == 0 else None):
             return
-        log(f"queued sentence {i} ({len(audio) / SAMPLE_RATE:.1f}s) voice={voice}")
+        log(f"queued sentence {i} ({seconds:.1f}s) voice={voice}")
+
+
+def cut_in():
+    """Take the clips back from the player for a sample; called with `played` held."""
+    global sample_cut_in
+    if sample_cut_in:
+        # They belong to an earlier sample: dropped, while the speech it took stays held.
+        for path in in_flight:
+            clip_gains.pop(path, None)
+    else:
+        held.extend(in_flight)
+    sample_cut_in = True
+    restart_player()
+
+
+def resume():
+    """Give the held clips back to the player; called with `played` held."""
+    global current_try, sample_cut_in
+    if held and player and player.is_alive():
+        for path in held:
+            send_clip(path)
+        log(f"resumed {len(held)} clips")
+    held.clear()
+    sample_cut_in = False
+    current_try = None
+    played.notify_all()
+
+
+def play_try(job, gen, token):
+    """Play a sample now, then, after CLAUDE_SPEAK_PAUSE, what it cut off."""
+    try:
+        clips = synthesize(job["text"], job["voice"], gen, job["speed"])
+        for i, (path, seconds) in enumerate(clips):
+            clip_gains[path] = job["volume"]
+            with played:
+                if gen != generation or current_try is not token:
+                    return
+                if i == 0:
+                    cut_in()
+                send_clip(path)
+            log(f"queued sample sentence {i} ({seconds:.1f}s) voice={job['voice']}")
+        pause = common.number(config, "CLAUDE_SPEAK_PAUSE")
+        with played:
+            while gen == generation and current_try is token and (
+                    clips_playing > 0 or time.time() < last_clip_end + pause):
+                played.wait(None if clips_playing > 0 else max(last_clip_end + pause - time.time(), 0.01))
+    except Exception as e:
+        log(f"sample failed: {e!r}")
+    finally:
+        with played:
+            if gen == generation and current_try is token:
+                resume()
+            write_status()
 
 
 def play_sound(kind, gen):
@@ -359,21 +452,31 @@ def trim_logs():
             pass
 
 
+def stop_all():
+    """Silence everything now; called with `lock` held."""
+    global generation, current_try, sample_cut_in
+    generation += 1
+    if player and player.is_alive():
+        player.stop()
+    in_flight.clear()
+    held.clear()
+    current_try = None
+    sample_cut_in = False
+    played.notify_all()
+    log("stopped")
+
+
 def handle(request):
     """Decide on one request and return the reply; called with `lock` held."""
-    global generation, pending, speaker, config, catalog, sessions_tiers
+    global pending, speaker, config, catalog, sessions_tiers, current_try
     kind = request.get("type")
     if kind == "stop":
-        generation += 1
-        if player and player.is_alive():
-            player.stop()
-        played.notify_all()
-        log("stopped")
+        stop_all()
         return {}
-    if kind not in ("say", "sound"):
+    if kind not in ("say", "sound", "try"):
         return {}
     session = request.get("session")
-    if is_busy() and session != speaker:
+    if kind != "try" and is_busy() and session != speaker:
         log(f"ignored {str(session)[:8]}: busy with {str(speaker)[:8]}")
         return {}
     config = common.load_config()
@@ -384,17 +487,27 @@ def handle(request):
         sessions.clear()
         sessions_tiers = tiers
     job = dict(request)
-    if kind == "say":
+    if kind in ("say", "try"):
         pronunciations = speech_text.load_pronunciations(common.PRONUNCIATIONS_FILE)
         job["text"] = speech_text.to_speech(request.get("text", ""), pronunciations)
         if not job["text"]:
-            return {}
+            return {"error": "nothing to say"} if kind == "try" else {}
+    if kind == "say":
         job["voice"] = voice_for(session)
         if job["voice"] is None:
             count = sum(len(tier) for tier in tiers)
             log(f"refused {str(session)[:8]}: all {count} voices in use")
             return {"refused": f"all {count} voices are in use by other conversations"}
         log(f"accepted {str(session)[:8]}: {job['text'][:50]!r}")
+    if kind == "try":
+        try:
+            job["voice"] = catalog.normalize(str(request.get("voice", "")).lower())
+            job["volume"] = min(max(float(request.get("volume", 1.0)), 0.01), 1.0)
+            job["speed"] = min(max(float(request.get("speed", 1.0)), common.SPEED_RANGE[0]),
+                               common.SPEED_RANGE[1])
+        except (TypeError, ValueError) as e:
+            return {"error": f"invalid sample settings: {e}"}
+        log(f"trying {job['voice']} volume={job['volume']:g} speed={job['speed']:g}")
     # A changed player setting applies once nothing is playing.
     if not player or not player.is_alive() or (
             player_choice != player_settings() and not is_busy()):
@@ -403,9 +516,14 @@ def handle(request):
         except RuntimeError as e:
             log(f"dropped {kind}: {e}")
             return {}
+    remove_old_wavs()
+    if kind == "try":
+        # A newer sample replaces one still playing.
+        current_try = token = object()
+        threading.Thread(target=play_try, args=(job, generation, token), daemon=True).start()
+        return {"voice": job["voice"]}
     speaker = session
     pending += 1
-    remove_old_wavs()
     jobs.put((job, generation))
     write_status()
     return {"voice": job.get("voice")}

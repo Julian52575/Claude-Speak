@@ -11,6 +11,8 @@ Usage:
   client.py speed [X]          show the speaking speed, or set it to X (common.SPEED_RANGE)
   client.py volume [N]         show the volume, or set it to N (1 to 100)
   client.py language [CODE]    list the languages, or set the reply language
+  client.py try [MESSAGE] [VOICE [VOLUME [SPEED]]]
+                               speak MESSAGE once with these settings, saving none
 
 Stdlib only: runs with the system python3. Each call returns once its request is
 delivered (or dropped), so the plugin can keep messages in order.
@@ -19,6 +21,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -303,6 +306,83 @@ def speed(args):
     print(f"Speed: {value:g}. It applies from the next message.")
 
 
+def usage(syntax, *examples):
+    """The Usage section every command with parameters prints: syntax, then examples."""
+    return "\n".join(["Usage:", *(f"    {line}" for line in (syntax, *examples))])
+
+
+TRY_USAGE = usage("/speak try [message] ?[voice] ?[volume] ?[speed]",
+                  '/speak try "Nice to meet you !" zf_xiaoxiao 0.5',
+                  '/speak try "Let\'s get it done !" am_adam 1.0 1.5',
+                  '/speak try "Hello, this is how I sound" af_heart:0.7,zf_xiaoxiao:0.3')
+TRY_MESSAGE = "Hello! This is how I sound at this volume and speed."
+# A word shaped like a voice spec (af_bella, v1.1-zh/zf_001, af_heart:0.7,af_bella:0.3):
+# when it does not name a voice, it is a typo rather than part of the message.
+VOICE_SHAPE = re.compile(r"^([\w.-]+/)?[a-z]{2}_\w+(:[\d.]+)?(,.+)?$", re.IGNORECASE)
+
+
+def parse_try(args, known, config):
+    """(message, voice, volume, speed) from `try` arguments. The settings are the last
+    words: a voice, then up to two numbers, volume and speed; numbers count as settings
+    only right after a voice. What is left out comes from `config`. Raises ValueError
+    with a message for the user."""
+    words = list(args)
+    voice, numbers = None, []
+    for count in (2, 1, 0):
+        if len(words) <= count:
+            continue
+        try:
+            tail = [float(w) for w in words[len(words) - count:]]
+        except ValueError:
+            continue
+        candidate = words[-count - 1]
+        try:
+            voice = known.normalize(candidate.lower())
+        except ValueError as e:
+            if VOICE_SHAPE.match(candidate):
+                raise ValueError(f"Invalid voice: {e}. Run /speak voice to list them.\n{TRY_USAGE}") from None
+            continue
+        numbers, words = tail, words[:-count - 1]
+        break
+    if voice is None:
+        voice = common.main_voice(config, known)[0]
+    volume = numbers[0] if numbers else common.volume(config)
+    speed = numbers[1] if len(numbers) > 1 else common.speed(config)
+    low, high = common.SPEED_RANGE
+    if not 0.01 <= volume <= 1:
+        raise ValueError(f"Volume must be from 0.01 to 1, not {volume:g}.\n{TRY_USAGE}")
+    if not low <= speed <= high:
+        raise ValueError(f"Speed must be from {low:g} to {high:g}, not {speed:g}.\n{TRY_USAGE}")
+    message = " ".join(words).strip()
+    if len(message) >= 2 and message[0] == message[-1] and message[0] in "\"'":
+        message = message[1:-1].strip()
+    return message or TRY_MESSAGE, voice, round(volume, 2), round(speed, 2)
+
+
+def try_voice(args):
+    config = common.load_config()
+    known = common.catalog()
+    try:
+        message, voice, volume, speed = parse_try(args, known, config)
+    except ValueError as e:
+        sys.exit(str(e))
+    reply = send({"type": "try", "voice": voice, "volume": volume, "speed": speed, "text": message})
+    if "error" in reply:
+        sys.exit(f"Could not try {voice}: {reply['error']}.")
+    if "voice" not in reply:
+        sys.exit("Could not play the sample: the server is not ready"
+                 " (the voice environment may still be building). Try again in a moment.")
+    current = (common.main_voice(config, known)[0], round(common.volume(config), 2), common.speed(config))
+    keep = [f"  /speak {cmd}" for cmd, value, now in (
+        (f"voice {voice}", voice, current[0]),
+        (f"volume {max(1, round(volume * 100))}", volume, current[1]),
+        (f"speed {speed:g}", speed, current[2]),
+    ) if value != now]
+    print("\n".join([f"Trying {voice} at volume {volume:g} and speed {speed:g}.",
+                     *(["To keep these settings:", *keep] if keep else ["These are your current settings."]),
+                     *([TRY_USAGE] if not args else [])]))
+
+
 def language(args):
     if not args:
         print(voices.describe_languages(common.load_config()["CLAUDE_SPEAK_LANGUAGE"]))
@@ -348,6 +428,8 @@ def main():
         volume(args)
     elif command == "language":
         language(args)
+    elif command == "try":
+        try_voice(args)
     else:
         sys.exit(f"unknown command: {command}")
 

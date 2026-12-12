@@ -8,7 +8,9 @@ import type { EngineInterface, Register } from 'claude-code'
 const SPEAK = /🎤([\s\S]*?)🎤|<speak>([\s\S]*?)<\/speak>/gi
 // A marker written in quotes ('🎤', "🎤", ‘🎤’, “🎤”, «🎤») names the marker: it is not one.
 const QUOTED_MARKER = /(['"‘“«])🎤\uFE0F?(['"’”»])/g
-const USAGE = '[status|mute|unmute|stop|voice [name]|speed [0.5-2]|volume [1-100]|language [code]]'
+const USAGE =
+  '[status|mute|unmute|stop|voice [name]|speed [0.5-2]|volume [1-100]|language [code]|' +
+  'try [message] [voice] [volume 0.01-1] [speed 0.5-2]]'
 const PUMP_MS = 200
 const STATUS_MS = 1000
 // Covers a server that has to start first (it loads its model in ~10 s).
@@ -174,7 +176,16 @@ async function refreshStatus($: EngineInterface): Promise<void> {
 }
 
 async function runCommand($: EngineInterface, args: string): Promise<string> {
-  const [action = '', ...rest] = args.trim().toLowerCase().split(/\s+/)
+  const [first = '', ...rest] = args.trim().split(/\s+/)
+  const action = first.toLowerCase()
+  if (action === 'try') {
+    // Can wait for the server to start.
+    const ran = await $.process
+      .run(['python3', client, 'try', ...rest], { timeoutMs: SEND_TIMEOUT_MS })
+      .catch(() => undefined)
+    if (ran === undefined) return 'Could not play the sample: the voice server did not answer in time.'
+    return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
+  }
   if (action === 'voice' || action === 'speed' || action === 'volume' || action === 'language') {
     const ran = await $.process.run(['python3', client, action, ...rest])
     await refreshStatus($)
@@ -228,7 +239,7 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'speak',
-      description: 'Claude-Speak: status, mute, unmute, stop, voice, speed, volume or reply language',
+      description: 'Claude-Speak: status, mute, unmute, stop, voice, speed, volume, reply language or try a voice',
       argumentHint: USAGE,
       immediate: true,
     })
