@@ -19,7 +19,8 @@ flow on. Text outside the markers is shown but not spoken.
   Leave the detailed explanations in between unspoken unless the user asks.
 - Always speak: questions for the user, errors and failures, and a short note when
   a task is done.
-- Leave code, paths, commands, tables and long details unwrapped.
+- Leave code blocks, paths, commands, tables and long details unwrapped. Short
+  inline code (`video/mp4`) inside a spoken sentence is fine: it is read aloud.
 - Spoken parts should sound natural out loud: conversational sentences in the same
   tone as the rest of the reply. Rephrase into a spoken sentence rather than
   wrapping text written for reading.

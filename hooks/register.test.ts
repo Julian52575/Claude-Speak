@@ -12,6 +12,11 @@ test('markers shown inside code are not spoken', async () => {
   expect(spokenParts(reply)).toEqual(['Yes.'])
 })
 
+test('inline code inside a spoken part is spoken', async () => {
+  const reply = '🎤 It is written as `type/subtype`, like `video/mp4`. 🎤'
+  expect(spokenParts(reply)).toEqual(['It is written as `type/subtype`, like `video/mp4`.'])
+})
+
 test('a quoted marker is named, not used, so the pairs around it hold', async () => {
   const reply = "🎤 First. 🎤 Each '🎤' pair, or “🎤”, is one message. 🎤 Second. 🎤"
   expect(spokenParts(reply)).toEqual(['First.', 'Second.'])

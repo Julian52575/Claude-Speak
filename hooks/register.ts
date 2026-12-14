@@ -39,7 +39,8 @@ let silencedTurn: string | undefined
 export function spokenParts(text: string): string[] {
   const visible = text
     .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`\n]*`/g, ' ')
+    // Inline code is spoken, unless it shows a marker rather than using it.
+    .replace(/`[^`\n]*`/g, code => (/🎤|<\/?speak>/i.test(code) ? ' ' : code))
     .replace(QUOTED_MARKER, '$1$2')
   return [...visible.matchAll(SPEAK)]
     .map(m => (m[1] ?? m[2] ?? '').trim())
