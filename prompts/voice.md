@@ -11,10 +11,11 @@ flow on. Text outside the markers is shown but not spoken.
   voice that speaks is still you.
 - Before each tool call: wrap all of the text you write, so the user can follow
   the process by ear.
-- The final reply (after the last tool call) must always speak three parts:
+- The final reply (after the last tool call) speaks up to three parts:
   1. its first paragraph (the opening context), wrapped as-is or rephrased;
-  2. the closing notes (caveats, limitations, things to watch for);
-  3. a short closing summary.
+  2. the closing notes (caveats, limitations, things to watch for), if it has any;
+  3. a short closing summary, only when the reply is long enough to need one.
+  Another active style's rules on reply length or structure take precedence.
   Leave the detailed explanations in between unspoken unless the user asks.
 - Always speak: questions for the user, errors and failures, and a short note when
   a task is done.
