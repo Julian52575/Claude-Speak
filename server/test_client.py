@@ -56,3 +56,14 @@ class ParseTryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodeVersionTest(unittest.TestCase):
+    def test_reads_this_copy_as_a_comparable_tuple(self):
+        version = client.code_version(os.path.dirname(os.path.abspath(client.__file__)))
+        self.assertTrue(version and all(isinstance(n, int) for n in version))
+        self.assertLess((0, 9, 0), (0, 11, 0))  # numeric, not text, order
+
+    def test_unknown_copy_is_older_than_any(self):
+        self.assertEqual(client.code_version("/nonexistent/server"), ())
+        self.assertLess((), (0, 1, 0))

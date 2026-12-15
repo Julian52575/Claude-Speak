@@ -11,6 +11,9 @@ Usage:
   client.py speed [X]          show the speaking speed, or set it to X (common.SPEED_RANGE)
   client.py volume [N]         show the volume, or set it to N (1 to 100)
   client.py language [CODE]    list the languages, or set the reply language
+  client.py server restart|stop stop the servers for this data folder; restart starts this copy's
+  client.py pronounce [WORD [SPOKEN...]]
+                               list the pronunciations, set WORD to SPOKEN, or reset it; then say WORD
   client.py try [MESSAGE] [VOICE [VOLUME [SPEED]]]
                                speak MESSAGE once with these settings, saving none
 
@@ -31,6 +34,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
+import text as speech_text  # noqa: E402
 import voices  # noqa: E402
 
 SERVER_START_WAIT = 120
@@ -121,11 +125,18 @@ def is_speak_server(script):
             and all(os.path.exists(os.path.join(folder, f)) for f in ("client.py", "text.py")))
 
 
-def stale_servers():
-    """Pids of servers for this data folder run from another copy of the code: an
-    older plugin version still running after an update."""
-    ours = os.path.realpath(os.path.join(common.ROOT, "server", "server.py"))
-    pids = []
+def code_version(server_dir):
+    """The plugin version of the copy holding `server_dir`, as a tuple; () if unknown."""
+    try:
+        with open(os.path.join(server_dir, "..", ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            return tuple(int(n) for n in re.findall(r"\d+", json.load(f)["version"]))
+    except (OSError, ValueError, KeyError):
+        return ()
+
+
+def servers():
+    """Script path by pid of every server for this data folder, of any copy of the code."""
+    found = {}
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
@@ -136,17 +147,24 @@ def stale_servers():
             continue
         script = os.path.realpath(args[1]) if len(args) > 1 and args[1] else ""
         home = environ.get("CLAUDE_SPEAK_HOME") or os.path.join(environ.get("HOME", ""), ".claude", "claude-speak")
-        if script and script != ours and is_speak_server(script) and \
+        if script and is_speak_server(script) and \
                 os.path.realpath(home) == os.path.realpath(common.DATA_DIR):
-            pids.append(int(pid))
-    return pids
+            found[int(pid)] = script
+    return found
 
 
-def retire_stale_servers():
-    """Stop an outdated server so the next request starts this copy's."""
-    pids = stale_servers()
+def stale_servers():
+    """Pids of servers run from an older copy of the code: one still running after an
+    update. A copy of the same or a newer version is left alone, so an installed
+    plugin and a checkout do not stop each other's servers."""
+    ours = os.path.realpath(os.path.join(common.ROOT, "server", "server.py"))
+    return [pid for pid, script in servers().items() if script != ours and
+            code_version(os.path.dirname(script)) < code_version(os.path.dirname(ours))]
+
+
+def stop_servers(pids, reason):
     for pid in pids:
-        log(f"stopping outdated server {pid}")
+        log(f"stopping {reason} server {pid}")
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
@@ -155,6 +173,35 @@ def retire_stale_servers():
     deadline = time.monotonic() + 10
     while any(os.path.exists(f"/proc/{pid}") for pid in pids) and time.monotonic() < deadline:
         time.sleep(0.1)
+    return [pid for pid in pids if os.path.exists(f"/proc/{pid}")]
+
+
+def retire_stale_servers():
+    """Stop an outdated server so the next request starts this copy's."""
+    stop_servers(stale_servers(), "outdated")
+
+
+def server(args):
+    """Stop every server for this data folder; on restart, start this copy's."""
+    action = args[0].lower() if args else ""
+    if action not in ("restart", "stop"):
+        sys.exit(usage("/speak server restart|stop", "/speak server restart"))
+    with open(os.path.join(common.DATA_DIR, "send.lock"), "w") as lock:
+        # Not while a request is starting a server.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pids = list(servers())
+        left = stop_servers(pids, "requested")
+    if left:
+        sys.exit(f"Could not stop server {', '.join(map(str, left))}.")
+    stopped = f"Stopped {len(pids)} server{'s' * (len(pids) != 1)}." if pids else "No server was running."
+    if action == "stop":
+        print(f"{stopped} It starts again at the next message to speak.")
+        return
+    if not env_ready():
+        sys.exit(f"{stopped} Cannot start one: the voice environment is not built yet.")
+    if not send({"type": "ping"}).get("pong"):
+        sys.exit(f"{stopped} The new server did not start, see {common.SERVER_LOG}.")
+    print(f"{stopped} Started the server from {common.ROOT}.")
 
 
 def try_send(request):
@@ -226,18 +273,40 @@ def warmup():
         start_server()
 
 
+def process_info(pid):
+    """(seconds running, resident memory in bytes) of a live process, or None."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            # Field 22 is the start time in clock ticks since boot; split after the
+            # command name, which may hold spaces.
+            start_ticks = int(f.read().rsplit(")", 1)[1].split()[19])
+        with open("/proc/uptime", encoding="utf-8") as f:
+            boot_seconds = float(f.read().split()[0])
+        with open(f"/proc/{pid}/statm", encoding="utf-8") as f:
+            rss_pages = int(f.read().split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    running = boot_seconds - start_ticks / os.sysconf("SC_CLK_TCK")
+    return running, rss_pages * os.sysconf("SC_PAGE_SIZE")
+
+
 def status():
     try:
         with open(common.STATUS_FILE, encoding="utf-8") as f:
             state = json.load(f)
+        state["running"] = True
     except (OSError, ValueError):
-        state = {"speaking": None, "voices": {}}
+        state = {"speaking": None, "voices": {}, "running": False}
     state["muted"] = common.is_muted()
     state["envReady"] = env_ready()
     config = common.load_config()
     state["volume"] = round(common.volume(config) * 100)
     state["speed"] = common.speed(config)
     state["language"] = config["CLAUDE_SPEAK_LANGUAGE"]
+    state["defaultVoice"] = common.main_voice(config, common.catalog())[0]
+    info = process_info(state["pid"]) if "pid" in state else None
+    if info:
+        state["uptime"], state["memory"] = round(info[0]), info[1]
     print(json.dumps(state))
 
 
@@ -399,6 +468,67 @@ def language(args):
           " the voice keeps its own accent.")
 
 
+PRONOUNCE_USAGE = usage("/speak pronounce [word] ?[pronunciation]",
+                        "/speak pronounce WSL W S L",
+                        "/speak pronounce kubectl cube control",
+                        "/speak pronounce kubectl")
+
+
+def default_pronunciation(word):
+    path = os.path.join(common.ROOT, "server", "pronunciations.tsv")
+    return dict((w, s) for w, s in speech_text.load_pronunciations(path)).get(word)
+
+
+def say_word(word):
+    """Speak `word` at once, cutting off what is playing, which resumes after it."""
+    config = common.load_config()
+    voice = common.main_voice(config, common.catalog())[0]
+    reply = send({"type": "try", "voice": voice, "volume": round(common.volume(config), 2),
+                  "speed": common.speed(config), "text": word})
+    if "voice" not in reply:
+        print("Could not play it: the voice server is not ready.")
+
+
+def pronounce(args):
+    """List the user's pronunciations; set WORD to SPOKEN, or reset WORD without one."""
+    path = common.PRONUNCIATIONS_FILE
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    if not args:
+        listed = [f"  {w} -> {s}" for w, s in
+                  (line.split("\t", 1) for line in lines if not line.startswith("#") and "\t" in line)]
+        print("\n".join([f"Pronunciations ({path}):", *(listed or ["  none"]), PRONOUNCE_USAGE]))
+        return
+    word, spoken = args[0], " ".join(args[1:]).strip()
+    if "\t" in word or "\n" in spoken:
+        sys.exit(f"Invalid pronunciation.\n{PRONOUNCE_USAGE}")
+    is_word = lambda line: not line.startswith("#") and line.split("\t", 1)[0] == word
+    index = next((i for i, line in enumerate(lines) if is_word(line)), None)
+    if not spoken:
+        # Reset: back to the shipped entry if there is one, else no entry.
+        spoken = default_pronunciation(word)
+        if spoken is None:
+            lines = [line for line in lines if not is_word(line)]
+            message = f"{word} has no pronunciation now: it is read as written."
+        else:
+            message = f"{word} is reset to its default, {spoken!r}."
+    else:
+        message = f"{word} is now said {spoken!r}."
+    if spoken is not None:
+        entry = f"{word}\t{spoken}"
+        if index is None:
+            lines.append(entry)
+        else:
+            lines[index] = entry
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print(message)
+    say_word(word)
+
+
 def main():
     setup_data_dir()
     command, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("status", [])
@@ -430,6 +560,10 @@ def main():
         language(args)
     elif command == "try":
         try_voice(args)
+    elif command == "server":
+        server(args)
+    elif command == "pronounce":
+        pronounce(args)
     else:
         sys.exit(f"unknown command: {command}")
 

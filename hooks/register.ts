@@ -8,9 +8,21 @@ import type { EngineInterface, Register } from 'claude-code'
 const SPEAK = /🎤([\s\S]*?)🎤|<speak>([\s\S]*?)<\/speak>/gi
 // A marker written in quotes ('🎤', "🎤", ‘🎤’, “🎤”, «🎤») names the marker: it is not one.
 const QUOTED_MARKER = /(['"‘“«])🎤\uFE0F?(['"’”»])/g
-const USAGE =
-  '[status|mute|unmute|stop|voice [name]|speed [0.5-2]|volume [1-100]|language [code]|' +
-  'try [message] [voice] [volume 0.01-1] [speed 0.5-2]]'
+const COMMANDS: [string, string][] = [
+  ['help', 'print usage'],
+  ['status', 'show speech, voice, speed, volume and language (the default)'],
+  ['mute', 'stop speaking and stay silent, in every conversation'],
+  ['unmute', 'speak again'],
+  ['stop', 'stop what is playing now and the rest of the current reply'],
+  ['voice [name]', 'list the voices, or set the main voice'],
+  ['speed [0.5-2]', 'show or set the speaking speed, 1 is normal'],
+  ['volume [1-100]', 'show or set the volume'],
+  ['language [code]', 'list the reply languages, or set one'],
+  ['try [message] [voice] [volume 0.01-1] [speed 0.5-2]', 'hear a message once, saving nothing'],
+  ['server restart|stop', 'restart the voice server, or stop it until the next message'],
+  ['pronounce [word] [pronunciation]', 'list the pronunciations, set how a word is said, or reset it (word alone)'],
+]
+const HELP = ['----- Available commands -----', ...COMMANDS.map(([cmd, what]) => `${cmd}: ${what}`)].join('\n')
 const PUMP_MS = 200
 const STATUS_MS = 1000
 // Covers a server that has to start first (it loads its model in ~10 s).
@@ -176,18 +188,25 @@ async function refreshStatus($: EngineInterface): Promise<void> {
   }
 }
 
+function duration(seconds: number): string {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${seconds % 60}s` : `${seconds}s`
+}
+
 async function runCommand($: EngineInterface, args: string): Promise<string> {
   const [first = '', ...rest] = args.trim().split(/\s+/)
   const action = first.toLowerCase()
-  if (action === 'try') {
+  if (action === 'try' || action === 'server' || (action === 'pronounce' && rest.length > 0)) {
     // Can wait for the server to start.
     const ran = await $.process
-      .run(['python3', client, 'try', ...rest], { timeoutMs: SEND_TIMEOUT_MS })
+      .run(['python3', client, action, ...rest], { timeoutMs: SEND_TIMEOUT_MS })
       .catch(() => undefined)
-    if (ran === undefined) return 'Could not play the sample: the voice server did not answer in time.'
+    if (ran === undefined) return 'The voice server did not answer in time.'
+    await refreshStatus($)
     return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
   }
-  if (action === 'voice' || action === 'speed' || action === 'volume' || action === 'language') {
+  if (['voice', 'speed', 'volume', 'language', 'pronounce'].includes(action)) {
     const ran = await $.process.run(['python3', client, action, ...rest])
     await refreshStatus($)
     return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
@@ -203,8 +222,8 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     await stopNow($)
     return currentTurn === undefined ? 'Stopped speaking.' : 'Stopped speaking, for the rest of this reply too.'
   }
-  if (action !== '' && action !== 'status') {
-    return `Usage: /speak ${USAGE}`
+  if (action !== '' && action !== 'status' && action !== 'help') {
+    return `Unknown command: ${first}\n${HELP}`
   }
   const ran = await $.process.run(['python3', client, 'status'])
   try {
@@ -212,17 +231,24 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     const voice = status.voices?.[session]
     return [
       `Claude-Speak: ${status.muted ? 'muted' : 'on'}`,
+      !status.running
+        ? 'server: not running'
+        : status.uptime === undefined
+          ? 'server: running (an older version without details)'
+          : `server ${status.version}: running for ${duration(status.uptime)}, ${Math.round(status.memory / 2 ** 20)} MB RAM in use, from ${status.root}`,
+      `default voice: ${status.defaultVoice}`,
       `voice for this conversation: ${voice ?? (refusal ? `none, ${refusal}` : 'assigned when it first speaks')}`,
       `speed: ${status.speed}`,
       `volume: ${status.volume}`,
       `reply language: ${status.language}`,
       `speaking now: ${status.speaking === session ? 'yes' : status.speaking ? 'another conversation' : 'no'}`,
       status.envReady ? '' : 'The voice environment is still being built with Nix (first run).',
+      HELP,
     ]
       .filter(line => line !== '')
       .join('\n')
   } catch {
-    return `Claude-Speak: could not read its status (${ran.stderr.trim() || 'no output'}).`
+    return `Claude-Speak: could not read its status (${ran.stderr.trim() || 'no output'}).\n${HELP}`
   }
 }
 
@@ -240,8 +266,8 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'speak',
-      description: 'Claude-Speak: status, mute, unmute, stop, voice, speed, volume, reply language or try a voice',
-      argumentHint: USAGE,
+      description: 'Claude-Speak: status, mute, unmute, stop, voice, speed, volume, reply language, try a voice or pronunciations',
+      argumentHint: 'help|(un)mute|voice|volume|try',
       immediate: true,
     })
     // Build the env on first run and load the model now, not at the first reply.

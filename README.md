@@ -81,6 +81,7 @@ the entire reply" or "only speak questions"); they take precedence.
 
 | Command | Effect |
 | --- | --- |
+| `/speak help` | List the commands (also shown after `/speak`'s status) |
 | `/speak` | Show whether speech is on, this conversation's voice, and what is playing |
 | `/speak mute` | Stop speaking and stay silent, in every conversation |
 | `/speak unmute` | Speak again |
@@ -95,6 +96,11 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak language` | List the reply languages |
 | `/speak language <code>` | Pronounce replies as that language, e.g. `/speak language fr` |
 | `/speak try [message] [voice] [volume] [speed]` | Hear a message once before choosing settings, e.g. `/speak try Hello there af_bella 0.6 1.2`. Volume is 0.01 to 1, speed 0.5 to 2; what is left out uses the current voice, volume and speed, and with no message it says a sample sentence. The settings are the last words, and numbers count only right after a voice, so `/speak try I have 3 cats` says it all. It plays at once and saves nothing, even when muted: what it cut off resumes after it, after the pause between messages |
+| `/speak server restart` | Stop every voice server (of any plugin copy) and start this copy's |
+| `/speak server stop` | Stop every voice server; the next message to speak starts one again |
+| `/speak pronounce` | List the pronunciations |
+| `/speak pronounce <word> <pronunciation>` | Set how a word is said, e.g. `/speak pronounce WSL W S L`, and say the word at once (what is playing resumes after it) |
+| `/speak pronounce <word>` | Reset a word: back to its default pronunciation, or read as written |
 
 Claude also accepts `<speak>...</speak>` as the marker.
 
@@ -176,7 +182,8 @@ and `/speak voice` says why.
 ### Pronunciations
 
 Pronunciations are in `~/.claude/claude-speak/pronunciations.tsv`: one
-`written<TAB>spoken` pair per line, matched as whole words.
+`written<TAB>spoken` pair per line, matched as whole words. Add one with
+`/speak pronounce <word> <pronunciation>`.
 
 ## How it works
 

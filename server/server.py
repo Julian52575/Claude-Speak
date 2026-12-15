@@ -119,8 +119,22 @@ def log(msg):
     print(time.strftime("%H:%M:%S"), msg, flush=True)
 
 
+def plugin_version():
+    try:
+        with open(os.path.join(common.ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            return json.load(f).get("version", "unknown")
+    except (OSError, ValueError):
+        return "unknown"
+
+
+VERSION = plugin_version()
+
+
 def write_status():
     status = {
+        "pid": os.getpid(),
+        "version": VERSION,
+        "root": common.ROOT,
         "speaking": speaker if is_busy() else None,
         "voices": {s: v["voice"] for s, v in sessions.items()},
     }
@@ -473,6 +487,8 @@ def handle(request):
     if kind == "stop":
         stop_all()
         return {}
+    if kind == "ping":
+        return {"pong": True}
     if kind not in ("say", "sound", "try"):
         return {}
     session = request.get("session")
@@ -544,6 +560,8 @@ def main():
     srv.settimeout(60)
     threading.Thread(target=worker, daemon=True).start()
     last_used = time.monotonic()
+    # So /speak shows the server's details before its first message.
+    write_status()
     log("ready")
     try:
         while True:
