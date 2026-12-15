@@ -16,6 +16,9 @@ class ToSpeechTest(unittest.TestCase):
     def test_markdown_and_emoji_are_removed(self):
         self.assertEqual(self.say("**Hello** `honey` 💕 [docs](https://x.y)"), "Hello honey docs")
 
+    def test_phoneme_links_are_kept(self):
+        self.assertEqual(self.say("Say [Mm-hmm](/mˈhm/) and [x](/docs/a)"), "Say [Mm-hmm](/mˈhm/) and x")
+
     def test_abbreviations_and_symbols_become_words(self):
         self.assertEqual(
             self.say("It took ~30 s & 1.5 GB, e.g. 50% faster → done."),

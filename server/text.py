@@ -26,7 +26,8 @@ NORMALIZE = [
 def strip_markdown(md):
     md = re.sub(r"```.*?```", " ", md, flags=re.S)
     md = re.sub(r"`([^`]*)`", r"\1", md)
-    md = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", md)
+    # A /phonemes/ target is Misaki's inline pronunciation: keep it for the pipeline.
+    md = re.sub(r"!?\[([^\]]*)\]\((?!/[^)]*/\))[^)]*\)", r"\1", md)
     md = re.sub(r"https?://\S+", "a link", md)
     md = re.sub(r"^\s*(#+|>|[-*+]|\d+\.)\s+", "", md, flags=re.M)
     md = re.sub(r"^\s*\|.*\|\s*$", " ", md, flags=re.M)
