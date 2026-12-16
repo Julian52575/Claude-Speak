@@ -40,7 +40,7 @@ I'll check the test suite first.        <- shown, not spoken
   and a pronunciation list fixes words like `CLAUDE.md` or `WSL`.
 - **Status line and `/speak`.** The status line shows 🎤 while the plugin is
   active, then your conversation's voice as gender, language and name, with 🔊
-  while it speaks: `🎤 ♀️ ZH 🔊 xiaoxiao`. `/speak mute`, `/speak unmute`,
+  while it speaks: `🎤 ♀️ ZH 🔊 xiaoxiao`. `/speak mode present`,
   `/speak stop`, `/speak speed 1.2`, `/speak volume 60`, `/speak language fr`,
   and `/speak try Hello af_bella 0.6 1.2` to hear a voice before choosing it.
 - **Optional sounds** when a reply is done and when a tool call fails.
@@ -81,10 +81,10 @@ the entire reply" or "only speak questions"); they take precedence.
 
 | Command | Effect |
 | --- | --- |
-| `/speak help` | List the commands (also shown after `/speak`'s status) |
-| `/speak` | Show whether speech is on, this conversation's voice, and what is playing |
-| `/speak mute` | Stop speaking and stay silent, in every conversation |
-| `/speak unmute` | Speak again |
+| `/speak help` | List the commands |
+| `/speak`, `/speak status` | Show the mode, the server, this conversation's voice, speed, volume, language and what is playing |
+| `/speak mode` | List the speaking modes and show the current one |
+| `/speak mode <mode>` | Set the speaking mode, in every conversation (see [Speaking modes](#speaking-modes)) |
 | `/speak stop` | Stop what is playing now and the rest of the current reply |
 | `/speak voice` | List the voices, by source, language and gender |
 | `/speak voice <name>` | Make `<name>` the main voice, e.g. `/speak voice af_bella` |
@@ -95,7 +95,7 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak volume <1-100>` | Set the volume of speech and sounds, e.g. `/speak volume 60` |
 | `/speak language` | List the reply languages |
 | `/speak language <code>` | Pronounce replies as that language, e.g. `/speak language fr` |
-| `/speak try [message] [voice] [volume] [speed]` | Hear a message once before choosing settings, e.g. `/speak try Hello there af_bella 0.6 1.2`. Volume is 0.01 to 1, speed 0.5 to 2; what is left out uses the current voice, volume and speed, and with no message it says a sample sentence. The settings are the last words, and numbers count only right after a voice, so `/speak try I have 3 cats` says it all. It plays at once and saves nothing, even when muted: what it cut off resumes after it, after the pause between messages |
+| `/speak try [message] [voice] [volume] [speed]` | Hear a message once before choosing settings, e.g. `/speak try Hello there af_bella 0.6 1.2`. Volume is 0.01 to 1, speed 0.5 to 2; what is left out uses the current voice, volume and speed, and with no message it says a sample sentence. The settings are the last words, and numbers count only right after a voice, so `/speak try I have 3 cats` says it all. It plays at once and saves nothing, even in quiet mode: what it cut off resumes after it, after the pause between messages |
 | `/speak server restart` | Stop every voice server (of any plugin copy) and start this copy's |
 | `/speak server stop` | Stop every voice server; the next message to speak starts one again |
 | `/speak pronounce` | List the pronunciations |
@@ -103,6 +103,19 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak pronounce <word>` | Reset a word: back to its default pronunciation, or read as written |
 
 Claude also accepts `<speak>...</speak>` as the marker.
+
+### Speaking modes
+
+| Mode | What Claude does |
+| --- | --- |
+| `quiet` | Stays silent and writes no markers. The server keeps running for other sessions; `/speak server stop` shuts it down |
+| `brief` (default) | Writes for reading and speaks the key points: progress, questions, warnings and a short recap |
+| `present` | Presents out loud: tables, code and lists become numbered figures (`**Figure 1: title**`), each shown before the speech that walks through it. Progress is spoken at milestones only, and options for a decision are shown as figures before the question |
+| `conversation` | Writes for listening: shorter, spoken-first, with few tables, little long code and few long lists |
+
+`quiet` replaces the retired `/speak mute`; an existing mute setting is read as
+`quiet` until a mode is set. Each mode's rules are in
+[`prompts/modes`](prompts/modes).
 
 ## Configuration
 

@@ -8,21 +8,39 @@ import type { EngineInterface, Register } from 'claude-code'
 const SPEAK = /🎤([\s\S]*?)🎤|<speak>([\s\S]*?)<\/speak>/gi
 // A marker written in quotes ('🎤', "🎤", ‘🎤’, “🎤”, «🎤») names the marker: it is not one.
 const QUOTED_MARKER = /(['"‘“«])🎤\uFE0F?(['"’”»])/g
-const COMMANDS: [string, string][] = [
-  ['help', 'print usage'],
-  ['status', 'show speech, voice, speed, volume and language (the default)'],
-  ['mute', 'stop speaking and stay silent, in every conversation'],
-  ['unmute', 'speak again'],
-  ['stop', 'stop what is playing now and the rest of the current reply'],
-  ['voice [name]', 'list the voices, or set the main voice'],
-  ['speed [0.5-2]', 'show or set the speaking speed, 1 is normal'],
-  ['volume [1-100]', 'show or set the volume'],
-  ['language [code]', 'list the reply languages, or set one'],
-  ['try [message] [voice] [volume 0.01-1] [speed 0.5-2]', 'hear a message once, saving nothing'],
-  ['server restart|stop', 'restart the voice server, or stop it until the next message'],
-  ['pronounce [word] [pronunciation]', 'list the pronunciations, set how a word is said, or reset it (word alone)'],
+const BOLD = (text: string): string => `\x1b[1m${text}\x1b[0m`
+// The commands a new user needs first are listed first, in bold.
+const COMMANDS: [string, string, boolean][] = [
+  ['help', 'print usage', true],
+  ['status', 'shows active parameters', true],
+  ['try [message] [voice] [volume 0.01-1] [speed 0.5-2]', 'hear a message once', true],
+  ['mode [quiet|brief|present|conversation]', 'list the speaking modes, or set one, in every conversation', true],
+  ['voice [name]', 'list the voices, or set the main voice', true],
+  ['volume [1-100]', 'show or set the volume', true],
+  ['language [code]', 'list the reply languages, or set one', true],
+  ['stop', 'stop what is playing now and the rest of the current reply', false],
+  ['speed [0.5-2]', 'show or set the speaking speed, 1 is normal', false],
+  ['pronounce [word] [pronunciation]', 'list the pronunciations, set how a word is said, or reset it (word alone)', false],
+  ['server restart|stop', 'restart the voice server, or stop it until the next message', false],
 ]
-const HELP = ['----- Available commands -----', ...COMMANDS.map(([cmd, what]) => `${cmd}: ${what}`)].join('\n')
+export const MODES: [string, string][] = [
+  ['quiet', 'Claude stays silent. (The server keeps running for other sessions; use `/speak server stop` to shut it down.)'],
+  ['brief', 'Claude speaks the key points (progress, questions, warnings, short recap) so you can follow along.'],
+  ['present', 'Claude presents out loud. Tables, code and lists become numbered figures for you to look at.'],
+  ['conversation', 'Claude writes for listening: shorter, spoken-first, and few tables, long code or long lists.'],
+]
+const DEFAULT_MODE = 'brief'
+/** Rows of two columns, the second aligned with spaces: tab stops differ between terminals. */
+export function columns(rows: [string, string][], indent = ''): string[] {
+  const width = Math.max(...rows.map(([left]) => left.length))
+  return rows.map(([left, right]) => `${indent}${left.padEnd(width)}  ${right}`)
+}
+const HELP = [
+  BOLD('----- Available commands -----'),
+  ...columns(COMMANDS.map(([cmd, what]) => [cmd, what]), '  ').map((line, i) =>
+    COMMANDS[i]?.[2] ? BOLD(line) : line,
+  ),
+].join('\n')
 const PUMP_MS = 200
 const STATUS_MS = 1000
 // Covers a server that has to start first (it loads its model in ~10 s).
@@ -37,8 +55,10 @@ let client = ''
 let dataDir = ''
 // This plugin's entry at the end of the status line.
 let statusText = '🎤'
-// The rules that tell Claude what to mark for speaking, from ../prompts/voice.md.
+// The rules that tell Claude what to mark for speaking: ../prompts/voice.md, shared,
+// and ../prompts/modes/<mode>.md, by mode.
 let voiceRules = ''
+const modeRules: Record<string, string> = {}
 // Set while the server refuses this conversation because every voice is in use;
 // the conversation is warned once each time it becomes set.
 let refusal: string | undefined
@@ -134,8 +154,19 @@ async function readText($: EngineInterface, path: string): Promise<string> {
   }
 }
 
+/** The speaking mode from the mode file; without one, the retired mute file decides. */
+export function modeOf(modeText: string, muteText: string): string {
+  const mode = modeText.trim().toLowerCase()
+  if (MODES.some(([name]) => name === mode)) return mode
+  return ['on', '1', 'true', 'yes'].includes(muteText.trim().toLowerCase()) ? 'quiet' : DEFAULT_MODE
+}
+
+async function readMode($: EngineInterface): Promise<string> {
+  return modeOf(await readText($, `${dataDir}/mode`), await readText($, `${dataDir}/mute`))
+}
+
 async function isMuted($: EngineInterface): Promise<boolean> {
-  return ['on', '1', 'true', 'yes'].includes((await readText($, `${dataDir}/mute`)).trim().toLowerCase())
+  return (await readMode($)) === 'quiet'
 }
 
 // Kokoro voice names start with a language letter and a gender letter: zf_xiaoxiao.
@@ -159,7 +190,7 @@ export function statusEntry(
   isMuted: boolean,
   isRefused = false,
 ): string {
-  if (isMuted) return '🎤 🔇 muted'
+  if (isMuted) return '🎤 🔇 quiet'
   if (isRefused && voice === undefined) return '🎤 ⚠️ no free voice'
   const parts = (voice ?? '').split(',').filter(part => part !== '')
   if (parts[0] === undefined) return '🎤'
@@ -211,44 +242,56 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     await refreshStatus($)
     return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
   }
-  if (action === 'mute' || action === 'unmute') {
-    await $.fs.write(`${dataDir}/mute`, action === 'mute' ? 'on\n' : 'off\n')
-    if (action === 'mute') await stopNow($)
+  if (action === 'mode') {
+    const current = await readMode($)
+    const list = columns(MODES, '  ').join('\n')
+    const wanted = (rest[0] ?? '').toLowerCase()
+    if (wanted === '') return `${current}\n${list}\n\n  change current mode with \`/speak mode <mode>\``
+    if (!MODES.some(([name]) => name === wanted)) return `Unknown mode: ${rest[0]}\n${list}`
+    await $.fs.write(`${dataDir}/mode`, `${wanted}\n`)
+    if (wanted === 'quiet') await stopNow($)
     await refreshStatus($)
-    return action === 'mute' ? 'Claude-Speak muted.' : 'Claude-Speak unmuted.'
+    return `Claude-Speak mode: ${wanted}.`
   }
   if (action === 'stop') {
     silencedTurn = currentTurn
     await stopNow($)
     return currentTurn === undefined ? 'Stopped speaking.' : 'Stopped speaking, for the rest of this reply too.'
   }
-  if (action !== '' && action !== 'status' && action !== 'help') {
+  if (action === 'help') return `\n${HELP}`
+  if (action !== '' && action !== 'status') {
     return `Unknown command: ${first}\n${HELP}`
   }
   const ran = await $.process.run(['python3', client, 'status'])
   try {
     const status = JSON.parse(ran.stdout)
     const voice = status.voices?.[session]
-    return [
-      `Claude-Speak: ${status.muted ? 'muted' : 'on'}`,
-      !status.running
-        ? 'server: not running'
-        : status.uptime === undefined
-          ? 'server: running (an older version without details)'
-          : `server ${status.version}: running for ${duration(status.uptime)}, ${Math.round(status.memory / 2 ** 20)} MB RAM in use, from ${status.root}`,
-      `default voice: ${status.defaultVoice}`,
-      `voice for this conversation: ${voice ?? (refusal ? `none, ${refusal}` : 'assigned when it first speaks')}`,
-      `speed: ${status.speed}`,
-      `volume: ${status.volume}`,
-      `reply language: ${status.language}`,
-      `speaking now: ${status.speaking === session ? 'yes' : status.speaking ? 'another conversation' : 'no'}`,
+    const settings = columns([
+      ['mode:', await readMode($)],
+      [
+        'server:',
+        !status.running
+          ? 'not running'
+          : status.uptime === undefined
+            ? 'running (an older version without details)'
+            : `${status.version}, running for ${duration(status.uptime)}, ${Math.round(status.memory / 2 ** 20)} MB RAM in use, from ${status.root}`,
+      ],
+      ['default voice:', status.defaultVoice],
+      ['voice for this conversation:', voice ?? (refusal ? `none, ${refusal}` : 'assigned when it first speaks')],
+      ['speed:', String(status.speed)],
+      ['volume:', String(status.volume)],
+      ['reply language:', status.language],
+      ['speaking now:', status.speaking === session ? 'yes' : status.speaking ? 'another conversation' : 'no'],
+    ])
+    return '\n' + [
+      ...settings,
       status.envReady ? '' : 'The voice environment is still being built with Nix (first run).',
-      HELP,
+      action === '' ? BOLD('Commands: /speak help') : '',
     ]
       .filter(line => line !== '')
       .join('\n')
   } catch {
-    return `Claude-Speak: could not read its status (${ran.stderr.trim() || 'no output'}).\n${HELP}`
+    return `Claude-Speak: could not read its status (${ran.stderr.trim() || 'no output'}). Commands: /speak help`
   }
 }
 
@@ -259,6 +302,9 @@ export const register: Register = on => {
     dataDir = (await $.env.get('CLAUDE_SPEAK_HOME')) || `${home}/.claude/claude-speak`
     client = `${$.plugin.root}/server/client.py`
     voiceRules = (await readText($, `${$.plugin.root}/prompts/voice.md`)).trim()
+    for (const [name] of MODES) {
+      modeRules[name] = (await readText($, `${$.plugin.root}/prompts/modes/${name}.md`)).trim()
+    }
     const { transcriptPath } = await $.session.info()
     session =
       transcriptPath.split('/').pop()?.replace(/\.jsonl$/, '') ||
@@ -266,8 +312,8 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'speak',
-      description: 'Claude-Speak: status, mute, unmute, stop, voice, speed, volume, reply language, try a voice or pronunciations',
-      argumentHint: 'help|(un)mute|voice|volume|try',
+      description: 'Claude-Speak: status, mode, stop, voice, speed, volume, reply language, try a voice or pronunciations',
+      argumentHint: 'help|mode|voice|volume|try',
       immediate: true,
     })
     // Build the env on first run and load the model now, not at the first reply.
@@ -283,10 +329,13 @@ export const register: Register = on => {
 
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
-    if (voiceRules === '') return composed
+    const mode = await readMode($)
+    // Quiet mode leaves the rules out, so Claude writes no markers at all.
+    if (voiceRules === '' || mode === 'quiet') return composed
+    const text = [voiceRules, modeRules[mode] ?? ''].filter(part => part !== '').join('\n\n')
     return {
       ...composed,
-      sections: [...composed.sections, { id: 'kokoro-speak:voice', text: voiceRules, scope: 'session' }],
+      sections: [...composed.sections, { id: 'kokoro-speak:voice', text, scope: 'session' }],
     }
   })
 
