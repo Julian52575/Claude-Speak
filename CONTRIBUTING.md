@@ -86,3 +86,18 @@ python3 -m unittest discover -s server       # server tests
 claude plugin validate .                     # plugin manifest
 claude plugin test .                         # plugin module tests
 ```
+
+## Testing the speaking modes
+
+Prompt changes (`prompts/`) have no automated tests: check them by hand. Load the
+plugin from your working copy, set a mode with `/speak mode <mode>`, and send this
+prompt from the repository's root:
+
+```
+Hi ! Can you tell me how this claude plugins works ? How does claude supports it ? When are each information exchanged ? What is going to the neural network and what is a classical program ?
+```
+
+It asks several questions at once, some precise and some loose, so it exercises
+the structure of a long reply. In `present` mode, check that figures come before
+the speech that refers to them, that their numbers never restart, that warnings
+are said aloud, and that every spoken part is closed.
