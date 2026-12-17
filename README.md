@@ -200,6 +200,27 @@ Pronunciations are in `~/.claude/claude-speak/pronunciations.tsv`: one
 `written<TAB>spoken` pair per line, matched as whole words. Add one with
 `/speak pronounce <word> <pronunciation>`.
 
+## Troubleshooting
+
+### Speech crackles on WSL
+
+WSLg's audio bridge crackles when synthesis keeps the CPU busy during playback,
+most often in the `present` and `conversation` modes, where the next sentence
+synthesizes while the current one plays. To find the cause, play a test tone
+with nothing synthesizing: `paplay some.wav`.
+
+- **The tone crackles too:** WSLg itself is at fault. Restart it with
+  `wsl --shutdown` from Windows, or use the Windows player below.
+- **The tone is clean:** the crackle comes from CPU load. In
+  `~/.claude/claude-speak/.env`, in order of effect:
+  1. `CLAUDE_SPEAK_PLAYER=windows` plays through Windows, outside WSL, and
+     usually removes it entirely.
+  2. `CLAUDE_SPEAK_THREADS=2` lowers synthesis load. Below 2, synthesis falls
+     behind speech and adds gaps.
+  3. A larger `CLAUDE_SPEAK_LATENCY_MS`, such as `1500`, for paplay only.
+
+The thread count applies once the server restarts: `/speak server restart`.
+
 ## How it works
 
 ```
