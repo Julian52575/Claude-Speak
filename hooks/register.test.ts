@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { columns, modeOf, refusalOf, spokenParts, statusEntry } from './register'
+import { columns, refusalOf, spokenParts, statusEntry } from './register'
 
 test('microphone pairs and speak tags are both spoken, in order', async () => {
   const reply = 'Intro 🎤 First part. 🎤 detail <speak>Second part.</speak> end 🎤Third.🎤'
@@ -50,14 +50,6 @@ test('the server reply names a refusal only when there is one', async () => {
   expect(refusalOf('{"voice": "zf_xiaoni"}')).toBeUndefined()
   expect(refusalOf('{}')).toBeUndefined()
   expect(refusalOf('not json')).toBeUndefined()
-})
-
-test('the mode file sets the mode, and the retired mute file still means quiet', async () => {
-  expect(modeOf('present\n', '')).toBe('present')
-  expect(modeOf(' Conversation ', 'on')).toBe('conversation')
-  expect(modeOf('', 'on\n')).toBe('quiet')
-  expect(modeOf('', 'off')).toBe('brief')
-  expect(modeOf('loud', '')).toBe('brief')
 })
 
 test('columns line up the second column with spaces', async () => {

@@ -8,10 +8,6 @@ DATA_DIR = os.environ.get("CLAUDE_SPEAK_HOME") or os.path.expanduser("~/.claude/
 SOCK = os.path.join(DATA_DIR, "tts.sock")
 # Settings: the user's .env, then the repository's own .env (for development).
 ENV_FILES = (os.path.join(DATA_DIR, ".env"), os.path.join(ROOT, ".env"))
-MODE_FILE = os.path.join(DATA_DIR, "mode")
-# Retired by MODE_FILE; still read when no mode is set.
-MUTE_FILE = os.path.join(DATA_DIR, "mute")
-MODES = ("quiet", "brief", "present", "conversation")
 STATUS_FILE = os.path.join(DATA_DIR, "status.json")
 PRONUNCIATIONS_FILE = os.path.join(DATA_DIR, "pronunciations.tsv")
 # Extra voice sources, in the format of server/sources.json.
@@ -152,23 +148,3 @@ def speed(config):
 def volume(config):
     """The volume as a gain from 0.01 to 1.0."""
     return min(max(number(config, "CLAUDE_SPEAK_VOLUME"), 1.0), 100.0) / 100
-
-
-def _read(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read().strip().lower()
-    except OSError:
-        return ""
-
-
-def mode():
-    """The speaking mode; without a mode file, the retired mute file decides."""
-    value = _read(MODE_FILE)
-    if value in MODES:
-        return value
-    return "quiet" if _read(MUTE_FILE) in ("on", "1", "true", "yes") else "brief"
-
-
-def is_muted():
-    return mode() == "quiet"

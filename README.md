@@ -84,7 +84,7 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak help` | List the commands |
 | `/speak`, `/speak status` | Show the mode, the server, this conversation's voice, speed, volume, language and what is playing |
 | `/speak mode` | List the speaking modes and show the current one |
-| `/speak mode <mode>` | Set the speaking mode, in every conversation (see [Speaking modes](#speaking-modes)) |
+| `/speak mode <mode>` | Set the speaking mode of this conversation only (see [Speaking modes](#speaking-modes)) |
 | `/speak stop` | Stop what is playing now and the rest of the current reply |
 | `/speak voice` | List the voices, by source, language and gender |
 | `/speak voice <name>` | Make `<name>` the main voice, e.g. `/speak voice af_bella` |
@@ -113,8 +113,10 @@ Claude also accepts `<speak>...</speak>` as the marker.
 | `present` | Presents out loud: tables, code and lists become numbered figures (`**Figure 1: title**`), each shown before the speech that walks through it. Progress is spoken at milestones only, and options for a decision are shown as figures before the question |
 | `conversation` | Writes for listening: shorter, spoken-first, with few tables, little long code and few long lists |
 
-`quiet` replaces the retired `/speak mute`; an existing mute setting is read as
-`quiet` until a mode is set. Each mode's rules are in
+Each conversation has its own mode: it starts at `brief`, and `/speak mode`
+changes only the conversation it is typed in, so some can stay `quiet` while
+another runs in `conversation`. The mode is not saved: a restarted or resumed
+conversation starts at `brief` again. Each mode's rules are in
 [`prompts/modes`](prompts/modes).
 
 ## Configuration

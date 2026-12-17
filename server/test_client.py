@@ -67,33 +67,3 @@ class CodeVersionTest(unittest.TestCase):
     def test_unknown_copy_is_older_than_any(self):
         self.assertEqual(client.code_version("/nonexistent/server"), ())
         self.assertLess((), (0, 1, 0))
-
-
-class ModeTest(unittest.TestCase):
-    def setUp(self):
-        import tempfile
-        self.dir = tempfile.mkdtemp()
-        self.saved = common.MODE_FILE, common.MUTE_FILE
-        common.MODE_FILE = os.path.join(self.dir, "mode")
-        common.MUTE_FILE = os.path.join(self.dir, "mute")
-
-    def tearDown(self):
-        common.MODE_FILE, common.MUTE_FILE = self.saved
-
-    def write(self, path, text):
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
-
-    def test_no_files_means_brief(self):
-        self.assertEqual(common.mode(), "brief")
-        self.assertFalse(common.is_muted())
-
-    def test_retired_mute_file_means_quiet(self):
-        self.write(common.MUTE_FILE, "on\n")
-        self.assertTrue(common.is_muted())
-
-    def test_mode_file_wins_over_mute_file(self):
-        self.write(common.MUTE_FILE, "on\n")
-        self.write(common.MODE_FILE, "present\n")
-        self.assertEqual(common.mode(), "present")
-        self.assertFalse(common.is_muted())

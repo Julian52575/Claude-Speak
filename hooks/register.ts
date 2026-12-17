@@ -14,7 +14,7 @@ const COMMANDS: [string, string, boolean][] = [
   ['help', 'print usage', true],
   ['status', 'shows active parameters', true],
   ['try [message] [voice] [volume 0.01-1] [speed 0.5-2]', 'hear a message once', true],
-  ['mode [quiet|brief|present|conversation]', 'list the speaking modes, or set one, in every conversation', true],
+  ['mode [quiet|brief|present|conversation]', 'list the speaking modes, or set this conversation\'s', true],
   ['voice [name]', 'list the voices, or set the main voice', true],
   ['volume [1-100]', 'show or set the volume', true],
   ['language [code]', 'list the reply languages, or set one', true],
@@ -53,6 +53,8 @@ let isSending = false
 let session = ''
 let client = ''
 let dataDir = ''
+// Per conversation: each session keeps its own mode, starting at the default.
+let mode = DEFAULT_MODE
 // This plugin's entry at the end of the status line.
 let statusText = '🎤'
 // The rules that tell Claude what to mark for speaking: ../prompts/voice.md, shared,
@@ -154,19 +156,8 @@ async function readText($: EngineInterface, path: string): Promise<string> {
   }
 }
 
-/** The speaking mode from the mode file; without one, the retired mute file decides. */
-export function modeOf(modeText: string, muteText: string): string {
-  const mode = modeText.trim().toLowerCase()
-  if (MODES.some(([name]) => name === mode)) return mode
-  return ['on', '1', 'true', 'yes'].includes(muteText.trim().toLowerCase()) ? 'quiet' : DEFAULT_MODE
-}
-
-async function readMode($: EngineInterface): Promise<string> {
-  return modeOf(await readText($, `${dataDir}/mode`), await readText($, `${dataDir}/mute`))
-}
-
-async function isMuted($: EngineInterface): Promise<boolean> {
-  return (await readMode($)) === 'quiet'
+function isMuted(): boolean {
+  return mode === 'quiet'
 }
 
 // Kokoro voice names start with a language letter and a gender letter: zf_xiaoxiao.
@@ -212,7 +203,7 @@ async function refreshStatus($: EngineInterface): Promise<void> {
   } catch {
     // No status file: the server is not running.
   }
-  const text = statusEntry(voice, isSpeaking, await isMuted($), refusal !== undefined)
+  const text = statusEntry(voice, isSpeaking, isMuted(), refusal !== undefined)
   if (text !== statusText) {
     statusText = text
     $.ui.invalidate('ui.render')
@@ -243,15 +234,14 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
   }
   if (action === 'mode') {
-    const current = await readMode($)
     const list = columns(MODES, '  ').join('\n')
     const wanted = (rest[0] ?? '').toLowerCase()
-    if (wanted === '') return `${current}\n${list}\n\n  change current mode with \`/speak mode <mode>\``
+    if (wanted === '') return `${mode}\n${list}\n\n  change current mode with \`/speak mode <mode>\``
     if (!MODES.some(([name]) => name === wanted)) return `Unknown mode: ${rest[0]}\n${list}`
-    await $.fs.write(`${dataDir}/mode`, `${wanted}\n`)
+    mode = wanted
     if (wanted === 'quiet') await stopNow($)
     await refreshStatus($)
-    return `Claude-Speak mode: ${wanted}.`
+    return `Claude-Speak mode for this conversation: ${wanted}.`
   }
   if (action === 'stop') {
     silencedTurn = currentTurn
@@ -267,7 +257,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     const status = JSON.parse(ran.stdout)
     const voice = status.voices?.[session]
     const settings = columns([
-      ['mode:', await readMode($)],
+      ['mode:', mode],
       [
         'server:',
         !status.running
@@ -329,7 +319,6 @@ export const register: Register = on => {
 
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
-    const mode = await readMode($)
     // Quiet mode leaves the rules out, so Claude writes no markers at all.
     if (voiceRules === '' || mode === 'quiet') return composed
     const text = [voiceRules, modeRules[mode] ?? ''].filter(part => part !== '').join('\n\n')
@@ -345,7 +334,7 @@ export const register: Register = on => {
     // A subagent's steps are its own work, not a reply to the person.
     if (e.agentId === undefined) currentTurn = e.turnId
     const response = yield* next(e)
-    if (e.agentId === undefined && e.turnId !== silencedTurn) {
+    if (e.agentId === undefined && e.turnId !== silencedTurn && !isMuted()) {
       for (const part of spokenParts(response.answer)) queue(['say', session], part)
     }
     return response
@@ -353,7 +342,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
-      if (e.reason === 'answer' && e.turnId !== silencedTurn) queue(['sound', session, 'done'])
+      if (e.reason === 'answer' && e.turnId !== silencedTurn && !isMuted()) queue(['sound', session, 'done'])
       currentTurn = undefined
       silencedTurn = undefined
     }
@@ -362,7 +351,7 @@ export const register: Register = on => {
 
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
-    if (ran.deny === undefined && ran.isError === true && silencedTurn === undefined) queue(['sound', session, 'error'])
+    if (ran.deny === undefined && ran.isError === true && silencedTurn === undefined && !isMuted()) queue(['sound', session, 'error'])
     return ran
   }).catch(($, e, next) => next(e))
 }

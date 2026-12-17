@@ -6,7 +6,7 @@ Usage:
   client.py sound SESSION KIND KIND is done or error
   client.py stop               silence everything
   client.py warmup             build the env and start the server in the background
-  client.py status             print the server status and speaking mode as JSON
+  client.py status             print the server status as JSON
   client.py voice [SPEC]       list the voices, or make SPEC (a voice or blend) the main voice
   client.py speed [X]          show the speaking speed, or set it to X (common.SPEED_RANGE)
   client.py volume [N]         show the volume, or set it to N (1 to 100)
@@ -297,8 +297,6 @@ def status():
         state["running"] = True
     except (OSError, ValueError):
         state = {"speaking": None, "voices": {}, "running": False}
-    state["muted"] = common.is_muted()
-    state["mode"] = common.mode()
     state["envReady"] = env_ready()
     config = common.load_config()
     state["volume"] = round(common.volume(config) * 100)
@@ -536,12 +534,11 @@ def main():
     if command == "say":
         text = sys.stdin.read()
         reply = {}
-        if text.strip() and not common.is_muted():
+        if text.strip():
             reply = send({"type": "say", "session": args[0], "text": text})
         print(json.dumps(reply))
     elif command == "sound":
-        if not common.is_muted():
-            send({"type": "sound", "session": args[0], "kind": args[1]})
+        send({"type": "sound", "session": args[0], "kind": args[1]})
     elif command == "stop":
         try_send({"type": "stop"})
     elif command == "warmup":
