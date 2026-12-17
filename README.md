@@ -86,6 +86,7 @@ the entire reply" or "only speak questions"); they take precedence.
 | `/speak mode` | List the speaking modes and show the current one |
 | `/speak mode <mode>` | Set the speaking mode of this conversation only (see [Speaking modes](#speaking-modes)) |
 | `/speak stop` | Stop what is playing now and the rest of the current reply |
+| `/speak replay` | Replay everything spoken in the latest reply |
 | `/speak voice` | List the voices, by source, language and gender |
 | `/speak voice <name>` | Make `<name>` the main voice, e.g. `/speak voice af_bella` |
 | `/speak voice <a:w,b:w>` | Make a weighted blend the main voice, e.g. `/speak voice af_heart:0.7,af_bella:0.3` |

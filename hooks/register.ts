@@ -19,6 +19,7 @@ const COMMANDS: [string, string, boolean][] = [
   ['volume [1-100]', 'show or set the volume', true],
   ['language [code]', 'list the reply languages, or set one', true],
   ['stop', 'stop what is playing now and the rest of the current reply', false],
+  ['replay', 'replay everything spoken in the latest reply', false],
   ['speed [0.5-2]', 'show or set the speaking speed, 1 is normal', false],
   ['pronounce [word] [pronunciation]', 'list the pronunciations, set how a word is said, or reset it (word alone)', false],
   ['server restart|stop', 'restart the voice server, or stop it until the next message', false],
@@ -68,6 +69,10 @@ let refusal: string | undefined
 // spoken parts and its done sound are dropped.
 let currentTurn: string | undefined
 let silencedTurn: string | undefined
+// Spoken parts of the turn in progress and of the latest finished reply, for /speak replay.
+// Kept even when the turn was silenced, so a stopped reply can be heard again.
+let turnParts: string[] = []
+let lastReplyParts: string[] = []
 
 /** The marked parts of a reply, in order, leaving out markers shown inside code or quotes. */
 export function spokenParts(text: string): string[] {
@@ -248,6 +253,12 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     await stopNow($)
     return currentTurn === undefined ? 'Stopped speaking.' : 'Stopped speaking, for the rest of this reply too.'
   }
+  if (action === 'replay') {
+    if (lastReplyParts.length === 0) return 'Nothing to replay: no reply has been spoken yet.'
+    await stopNow($)
+    for (const part of lastReplyParts) queue(['say', session], part)
+    return `Replaying the latest reply (${lastReplyParts.length} spoken part${lastReplyParts.length === 1 ? '' : 's'}).`
+  }
   if (action === 'help') return `\n${HELP}`
   if (action !== '' && action !== 'status') {
     return `Unknown command: ${first}\n${HELP}`
@@ -302,7 +313,7 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'speak',
-      description: 'Claude-Speak: status, mode, stop, voice, speed, volume, reply language, try a voice or pronunciations',
+      description: 'Claude-Speak: status, mode, stop, replay, voice, speed, volume, reply language, try a voice or pronunciations',
       argumentHint: 'help|mode|voice|volume|try',
       immediate: true,
     })
@@ -334,8 +345,12 @@ export const register: Register = on => {
     // A subagent's steps are its own work, not a reply to the person.
     if (e.agentId === undefined) currentTurn = e.turnId
     const response = yield* next(e)
-    if (e.agentId === undefined && e.turnId !== silencedTurn && !isMuted()) {
-      for (const part of spokenParts(response.answer)) queue(['say', session], part)
+    if (e.agentId === undefined) {
+      const parts = spokenParts(response.answer)
+      turnParts.push(...parts)
+      if (e.turnId !== silencedTurn && !isMuted()) {
+        for (const part of parts) queue(['say', session], part)
+      }
     }
     return response
   })
@@ -343,6 +358,8 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       if (e.reason === 'answer' && e.turnId !== silencedTurn && !isMuted()) queue(['sound', session, 'done'])
+      if (turnParts.length > 0) lastReplyParts = turnParts
+      turnParts = []
       currentTurn = undefined
       silencedTurn = undefined
     }
